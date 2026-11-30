@@ -19,3 +19,7 @@
 #ifndef USE_BINARY_SENSOR
 #define USE_BINARY_SENSOR
 #endif
+
+#ifndef USE_BUTTON
+#define USE_BUTTON
+#endif

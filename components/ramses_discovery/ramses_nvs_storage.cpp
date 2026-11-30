@@ -282,6 +282,93 @@ size_t RamsesNvsStorage::load_and_register_entities(
 #define RAMSES_FIELDS_BIN_BATTERY 0
 #endif
 
+#ifndef ESPHOME_ENTITY_SENSOR_COUNT
+#define ESPHOME_ENTITY_SENSOR_COUNT 96
+#endif
+#ifndef ESPHOME_ENTITY_BINARY_SENSOR_COUNT
+#define ESPHOME_ENTITY_BINARY_SENSOR_COUNT 32
+#endif
+#ifndef ESPHOME_ENTITY_CLIMATE_COUNT
+#define ESPHOME_ENTITY_CLIMATE_COUNT 16
+#endif
+#ifndef ESPHOME_ENTITY_FAN_COUNT
+#define ESPHOME_ENTITY_FAN_COUNT 8
+#endif
+#ifndef ESPHOME_ENTITY_WATER_HEATER_COUNT
+#define ESPHOME_ENTITY_WATER_HEATER_COUNT 4
+#endif
+#ifndef ESPHOME_ENTITY_BUTTON_COUNT
+#define ESPHOME_ENTITY_BUTTON_COUNT 8
+#endif
+
+static bool can_register_slot(size_t current_size, size_t limit,
+                              size_t &dropped_counter, const char *domain,
+                              const std::string &name,
+                              const char *yaml_option) {
+  if (current_size >= limit) {
+    dropped_counter++;
+    ESP_LOGE(TAG,
+             "Cannot register %s '%s': %s slot limit reached (%u/%u). "
+             "Increase %s in ramses_discovery YAML or export static YAML.",
+             domain, name.c_str(), domain, (unsigned)current_size,
+             (unsigned)limit, yaml_option);
+    return false;
+  }
+  return true;
+}
+
+static EntitySlotStats make_slot_stats(size_t used, size_t dynamic_registered,
+                                       size_t limit, size_t dropped) {
+  EntitySlotStats stats;
+  stats.used = used;
+  stats.static_used =
+      (used >= dynamic_registered) ? (used - dynamic_registered) : 0;
+  stats.limit = limit;
+  stats.dropped = dropped;
+  return stats;
+}
+
+size_t RamsesNvsStorage::get_dropped_count() const {
+  return this->dropped_sensor_ + this->dropped_binary_sensor_ +
+         this->dropped_climate_ + this->dropped_fan_ +
+         this->dropped_water_heater_ + this->dropped_button_;
+}
+
+AllSlotStats RamsesNvsStorage::get_slot_stats() const {
+  AllSlotStats all;
+#ifdef USE_SENSOR
+  all.sensor = make_slot_stats(
+      App.get_sensors().size(), this->dynamic_registered_sensor_,
+      ESPHOME_ENTITY_SENSOR_COUNT, this->dropped_sensor_);
+#endif
+#ifdef USE_BINARY_SENSOR
+  all.binary_sensor = make_slot_stats(
+      App.get_binary_sensors().size(), this->dynamic_registered_binary_sensor_,
+      ESPHOME_ENTITY_BINARY_SENSOR_COUNT, this->dropped_binary_sensor_);
+#endif
+#ifdef USE_CLIMATE
+  all.climate = make_slot_stats(
+      App.get_climates().size(), this->dynamic_registered_climate_,
+      ESPHOME_ENTITY_CLIMATE_COUNT, this->dropped_climate_);
+#endif
+#ifdef USE_FAN
+  all.fan =
+      make_slot_stats(App.get_fans().size(), this->dynamic_registered_fan_,
+                      ESPHOME_ENTITY_FAN_COUNT, this->dropped_fan_);
+#endif
+#ifdef USE_WATER_HEATER
+  all.water_heater = make_slot_stats(
+      App.get_water_heaters().size(), this->dynamic_registered_water_heater_,
+      ESPHOME_ENTITY_WATER_HEATER_COUNT, this->dropped_water_heater_);
+#endif
+#ifdef USE_BUTTON
+  all.button = make_slot_stats(
+      App.get_buttons().size(), this->dynamic_registered_button_,
+      ESPHOME_ENTITY_BUTTON_COUNT, this->dropped_button_);
+#endif
+  return all;
+}
+
 #if defined(USE_SENSOR) || defined(USE_BINARY_SENSOR)
 struct NvsSensorDesc {
   const char *json_key;
@@ -305,6 +392,21 @@ struct NvsBinarySensorDesc {
 size_t
 RamsesNvsStorage::instantiate_from_json(const std::string &json_str,
                                         ramses_esp::RamsesESPComponent *hub) {
+  this->dynamic_registered_sensor_ = 0;
+  this->dynamic_registered_binary_sensor_ = 0;
+  this->dynamic_registered_climate_ = 0;
+  this->dynamic_registered_fan_ = 0;
+  this->dynamic_registered_water_heater_ = 0;
+  this->dynamic_registered_button_ = 0;
+  this->dropped_sensor_ = 0;
+  this->dropped_binary_sensor_ = 0;
+  this->dropped_climate_ = 0;
+  this->dropped_fan_ = 0;
+  this->dropped_water_heater_ = 0;
+  this->dropped_button_ = 0;
+  this->is_configured_ = false;
+  this->entity_count_ = 0;
+
   if (json_str.empty())
     return 0;
 
@@ -353,14 +455,20 @@ RamsesNvsStorage::instantiate_from_json(const std::string &json_str,
       if (!enabled)
         return;
 
+      std::string n = dev_name + " " + desc.name_suffix;
+      if (!can_register_slot(App.get_sensors().size(),
+                             ESPHOME_ENTITY_SENSOR_COUNT, this->dropped_sensor_,
+                             "sensor", n, "max_sensors")) {
+        return;
+      }
       auto *s = ramses_devices::make_ramses_sensor(desc.type);
       if (s == nullptr)
         return;
       s->set_parent(hub);
       s->set_device_address(addr);
       s->setup();
-      std::string n = dev_name + " " + desc.name_suffix;
       App.register_sensor(s, this->intern_string(n), 0, desc.fields);
+      this->dynamic_registered_sensor_++;
       count++;
     };
 #endif
@@ -377,14 +485,21 @@ RamsesNvsStorage::instantiate_from_json(const std::string &json_str,
       if (!enabled)
         return;
 
+      std::string n = dev_name + " " + desc.name_suffix;
+      if (!can_register_slot(App.get_binary_sensors().size(),
+                             ESPHOME_ENTITY_BINARY_SENSOR_COUNT,
+                             this->dropped_binary_sensor_, "binary_sensor", n,
+                             "max_binary_sensors")) {
+        return;
+      }
       auto *bs = ramses_devices::make_ramses_binary_sensor(desc.type);
       if (bs == nullptr)
         return;
       bs->set_parent(hub);
       bs->set_device_address(addr);
       bs->setup();
-      std::string n = dev_name + " " + desc.name_suffix;
       App.register_binary_sensor(bs, this->intern_string(n), 0, desc.fields);
+      this->dynamic_registered_binary_sensor_++;
       count++;
     };
 #endif
@@ -418,42 +533,62 @@ RamsesNvsStorage::instantiate_from_json(const std::string &json_str,
 
 #ifdef USE_CLIMATE
           if (has_climate) {
-            auto *climate = new ramses_devices::RamsesClimate();
-            climate->set_parent(hub);
-            climate->set_controller_address(addr);
-            climate->set_zone_index(z_idx);
-            climate->set_zone_name(z_name);
-            climate->setup();
             std::string c_name = z_name + " Heating";
-            App.register_climate(climate, this->intern_string(c_name), 0, 0);
-            count++;
+            if (can_register_slot(App.get_climates().size(),
+                                  ESPHOME_ENTITY_CLIMATE_COUNT,
+                                  this->dropped_climate_, "climate", c_name,
+                                  "max_climates")) {
+              auto *climate = new ramses_devices::RamsesClimate();
+              climate->set_parent(hub);
+              climate->set_controller_address(addr);
+              climate->set_zone_index(z_idx);
+              climate->set_zone_name(z_name);
+              climate->setup();
+              App.register_climate(climate, this->intern_string(c_name), 0, 0);
+              this->dynamic_registered_climate_++;
+              count++;
+            }
           }
 #endif
 
 #ifdef USE_SENSOR
           if (has_temp) {
-            auto *s_temp = ramses_devices::make_ramses_sensor(
-                ramses_devices::RamsesSensorType::ZONE_TEMPERATURE);
-            s_temp->set_parent(hub);
-            s_temp->set_device_address(addr);
-            s_temp->set_zone_index(z_idx);
-            s_temp->set_accuracy_decimals(1);
-            s_temp->setup();
             std::string st_name = z_name + " Temperature";
-            App.register_sensor(s_temp, this->intern_string(st_name), 0, 0);
-            count++;
+            if (can_register_slot(
+                    App.get_sensors().size(), ESPHOME_ENTITY_SENSOR_COUNT,
+                    this->dropped_sensor_, "sensor", st_name, "max_sensors")) {
+              auto *s_temp = ramses_devices::make_ramses_sensor(
+                  ramses_devices::RamsesSensorType::ZONE_TEMPERATURE);
+              if (s_temp != nullptr) {
+                s_temp->set_parent(hub);
+                s_temp->set_device_address(addr);
+                s_temp->set_zone_index(z_idx);
+                s_temp->set_accuracy_decimals(1);
+                s_temp->setup();
+                App.register_sensor(s_temp, this->intern_string(st_name), 0, 0);
+                this->dynamic_registered_sensor_++;
+                count++;
+              }
+            }
           }
           if (has_setpoint) {
-            auto *s_sp = ramses_devices::make_ramses_sensor(
-                ramses_devices::RamsesSensorType::ZONE_SETPOINT);
-            s_sp->set_parent(hub);
-            s_sp->set_device_address(addr);
-            s_sp->set_zone_index(z_idx);
-            s_sp->set_accuracy_decimals(1);
-            s_sp->setup();
             std::string sp_name = z_name + " Setpoint";
-            App.register_sensor(s_sp, this->intern_string(sp_name), 0, 0);
-            count++;
+            if (can_register_slot(
+                    App.get_sensors().size(), ESPHOME_ENTITY_SENSOR_COUNT,
+                    this->dropped_sensor_, "sensor", sp_name, "max_sensors")) {
+              auto *s_sp = ramses_devices::make_ramses_sensor(
+                  ramses_devices::RamsesSensorType::ZONE_SETPOINT);
+              if (s_sp != nullptr) {
+                s_sp->set_parent(hub);
+                s_sp->set_device_address(addr);
+                s_sp->set_zone_index(z_idx);
+                s_sp->set_accuracy_decimals(1);
+                s_sp->setup();
+                App.register_sensor(s_sp, this->intern_string(sp_name), 0, 0);
+                this->dynamic_registered_sensor_++;
+                count++;
+              }
+            }
           }
 #endif
         }
@@ -462,13 +597,19 @@ RamsesNvsStorage::instantiate_from_json(const std::string &json_str,
       bool has_dhw = json_get_bool(dev_block, "dhw", false);
 #ifdef USE_WATER_HEATER
       if (has_dhw) {
-        auto *wh = new ramses_devices::RamsesWaterHeater();
-        wh->set_parent(hub);
-        wh->set_controller_address(addr);
-        wh->setup();
         std::string wh_name = dev_name + " Hot Water";
-        App.register_water_heater(wh, this->intern_string(wh_name), 0, 0);
-        count++;
+        if (can_register_slot(App.get_water_heaters().size(),
+                              ESPHOME_ENTITY_WATER_HEATER_COUNT,
+                              this->dropped_water_heater_, "water_heater",
+                              wh_name, "max_water_heaters")) {
+          auto *wh = new ramses_devices::RamsesWaterHeater();
+          wh->set_parent(hub);
+          wh->set_controller_address(addr);
+          wh->setup();
+          App.register_water_heater(wh, this->intern_string(wh_name), 0, 0);
+          this->dynamic_registered_water_heater_++;
+          count++;
+        }
       }
 #endif
     }
@@ -489,29 +630,39 @@ RamsesNvsStorage::instantiate_from_json(const std::string &json_str,
 
 #ifdef USE_FAN
       if (enable_fan) {
-        auto *fan = new ramses_devices::RamsesFan();
-        fan->set_parent(hub);
-        fan->set_device_address(addr);
-        fan->set_scheme(scheme);
-        std::string fake_rem = json_get_str(dev_block, "fake_remote_address");
-        if (!fake_rem.empty()) {
-          fan->set_fake_remote_address(fake_rem);
-        }
-        fan->setup();
-        this->add_dynamic_component(fan);
-        App.register_fan(fan, this->intern_string(dev_name), 0, 0);
-        count++;
+        if (can_register_slot(App.get_fans().size(), ESPHOME_ENTITY_FAN_COUNT,
+                              this->dropped_fan_, "fan", dev_name,
+                              "max_fans")) {
+          auto *fan = new ramses_devices::RamsesFan();
+          fan->set_parent(hub);
+          fan->set_device_address(addr);
+          fan->set_scheme(scheme);
+          std::string fake_rem = json_get_str(dev_block, "fake_remote_address");
+          if (!fake_rem.empty()) {
+            fan->set_fake_remote_address(fake_rem);
+          }
+          fan->setup();
+          this->add_dynamic_component(fan);
+          App.register_fan(fan, this->intern_string(dev_name), 0, 0);
+          this->dynamic_registered_fan_++;
+          count++;
 
 #ifdef USE_BUTTON
-        auto *pbtn = new ramses_devices::RamsesFanPairingButton();
-        pbtn->set_fan(fan);
-        pbtn->setup();
-        std::string oem_label = scheme_str.empty() ? "Fan" : scheme_str;
-        oem_label[0] = std::toupper(oem_label[0]);
-        std::string btn_name = "Pair with " + oem_label;
-        App.register_button(pbtn, this->intern_string(btn_name), 0, 0);
-        count++;
+          std::string oem_label = scheme_str.empty() ? "Fan" : scheme_str;
+          oem_label[0] = std::toupper(oem_label[0]);
+          std::string btn_name = "Pair with " + oem_label;
+          if (can_register_slot(
+                  App.get_buttons().size(), ESPHOME_ENTITY_BUTTON_COUNT,
+                  this->dropped_button_, "button", btn_name, "max_buttons")) {
+            auto *pbtn = new ramses_devices::RamsesFanPairingButton();
+            pbtn->set_fan(fan);
+            pbtn->setup();
+            App.register_button(pbtn, this->intern_string(btn_name), 0, 0);
+            this->dynamic_registered_button_++;
+            count++;
+          }
 #endif
+        }
       }
 #endif
 
@@ -698,18 +849,23 @@ RamsesNvsStorage::instantiate_from_json(const std::string &json_str,
           }
 
           if (json_get_bool(z_block, "temp", true)) {
-            auto *s_temp = ramses_devices::make_ramses_sensor(
-                ramses_devices::RamsesSensorType::ZONE_TEMPERATURE);
-            if (s_temp != nullptr) {
-              s_temp->set_parent(hub);
-              s_temp->set_device_address(addr);
-              s_temp->set_zone_index(z_idx);
-              s_temp->set_accuracy_decimals(1);
-              s_temp->setup();
-              std::string st_name = dev_name + " " + z_name + " Temp";
-              App.register_sensor(s_temp, this->intern_string(st_name), 0,
-                                  RAMSES_FIELDS_TEMP);
-              count++;
+            std::string st_name = dev_name + " " + z_name + " Temp";
+            if (can_register_slot(
+                    App.get_sensors().size(), ESPHOME_ENTITY_SENSOR_COUNT,
+                    this->dropped_sensor_, "sensor", st_name, "max_sensors")) {
+              auto *s_temp = ramses_devices::make_ramses_sensor(
+                  ramses_devices::RamsesSensorType::ZONE_TEMPERATURE);
+              if (s_temp != nullptr) {
+                s_temp->set_parent(hub);
+                s_temp->set_device_address(addr);
+                s_temp->set_zone_index(z_idx);
+                s_temp->set_accuracy_decimals(1);
+                s_temp->setup();
+                App.register_sensor(s_temp, this->intern_string(st_name), 0,
+                                    RAMSES_FIELDS_TEMP);
+                this->dynamic_registered_sensor_++;
+                count++;
+              }
             }
           }
         }
@@ -751,6 +907,13 @@ RamsesNvsStorage::instantiate_from_json(const std::string &json_str,
 
   this->is_configured_ = (count > 0);
   this->entity_count_ = count;
+  size_t total_dropped = this->get_dropped_count();
+  if (total_dropped > 0) {
+    ESP_LOGW(TAG,
+             "Skipped %u entity/entities because compile-time slot limits "
+             "were exceeded",
+             (unsigned)total_dropped);
+  }
   ESP_LOGI(
       TAG,
       "Dynamically instantiated and registered %u entity/entities from NVS",

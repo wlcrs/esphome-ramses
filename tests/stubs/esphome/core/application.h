@@ -39,6 +39,32 @@ public:
     water_heaters_.push_back(wh);
   }
 
+  template <typename T>
+  void register_button(T *btn, const char *name, uint32_t = 0, uint32_t = 0) {
+    buttons_.push_back(btn);
+  }
+
+  const std::vector<void *> &get_climates() const { return climates_; }
+  const std::vector<void *> &get_sensors() const { return sensors_; }
+  const std::vector<void *> &get_binary_sensors() const {
+    return binary_sensors_;
+  }
+  const std::vector<void *> &get_fans() const { return fans_; }
+  const std::vector<void *> &get_water_heaters() const {
+    return water_heaters_;
+  }
+  const std::vector<void *> &get_buttons() const { return buttons_; }
+
+  void clear_entities() {
+    components_.clear();
+    climates_.clear();
+    sensors_.clear();
+    binary_sensors_.clear();
+    fans_.clear();
+    water_heaters_.clear();
+    buttons_.clear();
+  }
+
   void safe_reboot() {}
   void reboot() {}
 
@@ -48,6 +74,7 @@ public:
   std::vector<void *> binary_sensors_;
   std::vector<void *> fans_;
   std::vector<void *> water_heaters_;
+  std::vector<void *> buttons_;
 };
 
 extern Application App;

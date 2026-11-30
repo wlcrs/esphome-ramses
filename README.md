@@ -115,6 +115,12 @@ See [`esp32-c6-ramses-discovery.yaml`](esp32-c6-ramses-discovery.yaml) for a com
 | **`active_probing`** | Optional, Boolean | `true` | Enables active query frames to request zone names, schedules, and ventilation state. |
 | **`probing_interval`** | Optional, Time | `30s` | Interval between active probing sweeps. |
 | **`web_server_base_id`** | Optional, ID | auto | Explicit ID of the `web_server_base` component if multiple exist. |
+| **`max_sensors`** | Optional, Integer (1–255) | `96` | Dynamic NVS `sensor` entity slots to reserve in addition to static YAML sensors. |
+| **`max_binary_sensors`** | Optional, Integer (1–255) | `32` | Dynamic NVS `binary_sensor` entity slots to reserve in addition to static YAML binary sensors. |
+| **`max_climates`** | Optional, Integer (1–64) | `16` | Dynamic NVS `climate` entity slots to reserve. |
+| **`max_fans`** | Optional, Integer (1–32) | `8` | Dynamic NVS `fan` entity slots to reserve. |
+| **`max_water_heaters`** | Optional, Integer (1–16) | `4` | Dynamic NVS `water_heater` entity slots to reserve. |
+| **`max_buttons`** | Optional, Integer (1–32) | `8` | Dynamic NVS `button` entity slots to reserve (e.g., fan pairing buttons). |
 
 ---
 

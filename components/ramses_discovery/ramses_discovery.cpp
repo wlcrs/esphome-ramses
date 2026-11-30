@@ -1811,6 +1811,24 @@ std::string RamsesDiscoveryComponent::generate_json(uint32_t now_ms) const {
      << ",\n";
   ss << "  \"configured_entities\": "
      << RamsesNvsStorage::instance().get_entity_count() << ",\n";
+  ss << "  \"dropped_entities\": "
+     << RamsesNvsStorage::instance().get_dropped_count() << ",\n";
+
+  const auto slot_stats = RamsesNvsStorage::instance().get_slot_stats();
+  auto write_slot_entry = [&ss](const char *key, const EntitySlotStats &st,
+                                bool comma) {
+    ss << "    \"" << key << "\": {\"used\": " << st.used
+       << ", \"static\": " << st.static_used << ", \"limit\": " << st.limit
+       << ", \"dropped\": " << st.dropped << "}" << (comma ? "," : "") << "\n";
+  };
+  ss << "  \"entity_slots\": {\n";
+  write_slot_entry("sensor", slot_stats.sensor, true);
+  write_slot_entry("binary_sensor", slot_stats.binary_sensor, true);
+  write_slot_entry("climate", slot_stats.climate, true);
+  write_slot_entry("fan", slot_stats.fan, true);
+  write_slot_entry("water_heater", slot_stats.water_heater, true);
+  write_slot_entry("button", slot_stats.button, false);
+  ss << "  },\n";
 
   const auto &configured_addrs =
       RamsesNvsStorage::instance().get_configured_addresses();

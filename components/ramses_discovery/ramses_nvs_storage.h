@@ -51,6 +51,22 @@ class RamsesESPComponent;
 
 namespace ramses_discovery {
 
+struct EntitySlotStats {
+  size_t used{0};        // Current total registered in App (static + dynamic)
+  size_t static_used{0}; // Static YAML entities present before NVS registration
+  size_t limit{0};       // Compile-time StaticVector capacity
+  size_t dropped{0};     // Dynamic entities skipped because limit was reached
+};
+
+struct AllSlotStats {
+  EntitySlotStats sensor;
+  EntitySlotStats binary_sensor;
+  EntitySlotStats climate;
+  EntitySlotStats fan;
+  EntitySlotStats water_heater;
+  EntitySlotStats button;
+};
+
 class RamsesNvsStorage {
 public:
   static RamsesNvsStorage &instance() {
@@ -72,6 +88,8 @@ public:
 
   bool is_configured() const { return this->is_configured_; }
   size_t get_entity_count() const { return this->entity_count_; }
+  size_t get_dropped_count() const;
+  AllSlotStats get_slot_stats() const;
 
   bool is_device_configured(const std::string &address);
   const std::set<std::string> &get_configured_addresses();
@@ -88,6 +106,18 @@ protected:
 
   bool is_configured_{false};
   size_t entity_count_{0};
+  size_t dynamic_registered_sensor_{0};
+  size_t dynamic_registered_binary_sensor_{0};
+  size_t dynamic_registered_climate_{0};
+  size_t dynamic_registered_fan_{0};
+  size_t dynamic_registered_water_heater_{0};
+  size_t dynamic_registered_button_{0};
+  size_t dropped_sensor_{0};
+  size_t dropped_binary_sensor_{0};
+  size_t dropped_climate_{0};
+  size_t dropped_fan_{0};
+  size_t dropped_water_heater_{0};
+  size_t dropped_button_{0};
   std::set<std::string> configured_addresses_;
   std::vector<Component *> dynamic_components_;
 

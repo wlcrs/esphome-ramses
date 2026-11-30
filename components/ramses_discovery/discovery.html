@@ -590,6 +590,35 @@
     .entity-badge-water { background: rgba(6, 182, 212, 0.12); color: #06b6d4; border: 1px solid rgba(6, 182, 212, 0.25); }
     .disabled-row { opacity: 0.55; filter: grayscale(0.5); }
     .modal-dialog-large { max-width: 820px; width: 92%; text-align: left; }
+    .slot-banner-warning {
+      border-color: rgba(245, 158, 11, 0.55) !important;
+      background: linear-gradient(135deg, rgba(245, 158, 11, 0.14), rgba(245, 158, 11, 0.04));
+    }
+    .slot-banner-danger {
+      border-color: rgba(239, 68, 68, 0.65) !important;
+      background: linear-gradient(135deg, rgba(239, 68, 68, 0.15), rgba(239, 68, 68, 0.05));
+    }
+    .slot-chips { display: inline-flex; gap: 0.4rem; flex-wrap: wrap; align-items: center; }
+    .slot-chip {
+      font-family: "Roboto Mono", ui-monospace, monospace;
+      font-size: 0.72rem;
+      font-weight: 600;
+      padding: 0.15rem 0.45rem;
+      border-radius: 4px;
+      background: var(--btn-sec-bg);
+      color: var(--text-muted);
+      border: 1px solid var(--card-border);
+    }
+    .slot-chip.warn {
+      background: rgba(245, 158, 11, 0.15);
+      color: var(--warning);
+      border-color: rgba(245, 158, 11, 0.4);
+    }
+    .slot-chip.crit {
+      background: rgba(239, 68, 68, 0.15);
+      color: var(--danger);
+      border-color: rgba(239, 68, 68, 0.45);
+    }
   </style>
 </head>
 <body>
@@ -642,6 +671,20 @@
       </div>
     </div>
 
+    <!-- SECTION 0B: ENTITY SLOT CAPACITY WARNING BANNER -->
+    <div id="slot-capacity-banner" class="card" style="display: none; margin-bottom: 1.5rem;">
+      <div style="padding: 1rem 1.35rem; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem;">
+        <div style="display: flex; align-items: flex-start; gap: 0.9rem;">
+          <div id="slot-banner-icon" style="font-size: 1.6rem; line-height: 1.2;">⚠️</div>
+          <div>
+            <div style="font-weight: 600; font-size: 0.98rem;" id="slot-banner-title">Running Low on Entity Slots</div>
+            <div style="font-size: 0.84rem; color: var(--text-muted); margin-top: 0.2rem; line-height: 1.45;" id="slot-banner-desc"></div>
+          </div>
+        </div>
+        <button class="secondary small" onclick="openYamlModal()">⚙️ Export Static YAML</button>
+      </div>
+    </div>
+
     <!-- SECTION 1: ENABLED DEVICES TABLE -->
     <div class="card" style="margin-bottom: 1.5rem; border-color: rgba(34, 197, 94, 0.3);">
       <div class="card-header" style="background: rgba(34, 197, 94, 0.04);">
@@ -649,7 +692,10 @@
           <span class="card-title">🟢 Enabled Devices (Active in Home Assistant)</span>
           <span id="enabled-count-badge" class="badge" style="background: rgba(34, 197, 94, 0.15); color: #16a34a; font-weight: 700;">0</span>
         </div>
-        <span id="enabled-entity-count" style="font-size: 0.8rem; color: var(--text-muted);">0 entity/entities available</span>
+        <div style="display: flex; align-items: center; gap: 0.65rem; flex-wrap: wrap;">
+          <span id="slot-usage-summary" class="slot-chips"></span>
+          <span id="enabled-entity-count" style="font-size: 0.8rem; color: var(--text-muted);">0 entity/entities available</span>
+        </div>
       </div>
       <div style="overflow-x: auto;">
         <table id="enabled-table">
@@ -1772,6 +1818,7 @@
     function renderAll() {
       renderTables();
       updateSetupBanner();
+      updateSlotCapacityBanner();
       updateYamlPreview();
     }
 
@@ -1897,6 +1944,148 @@
       }
     }
 
+    const SLOT_DOMAIN_META = [
+      { key: "sensor", label: "Sensors", yamlOption: "max_sensors" },
+      { key: "binary_sensor", label: "Binary Sensors", yamlOption: "max_binary_sensors" },
+      { key: "climate", label: "Climates", yamlOption: "max_climates" },
+      { key: "fan", label: "Fans", yamlOption: "max_fans" },
+      { key: "water_heater", label: "Water Heaters", yamlOption: "max_water_heaters" },
+      { key: "button", label: "Buttons", yamlOption: "max_buttons" }
+    ];
+
+    function computeProjectedDomainCounts() {
+      const slots = currentData.entity_slots || {};
+      const counts = {
+        sensor: (slots.sensor && slots.sensor.static) || 0,
+        binary_sensor: (slots.binary_sensor && slots.binary_sensor.static) || 0,
+        climate: (slots.climate && slots.climate.static) || 0,
+        fan: (slots.fan && slots.fan.static) || 0,
+        water_heater: (slots.water_heater && slots.water_heater.static) || 0,
+        button: (slots.button && slots.button.static) || 0
+      };
+
+      const activeDevices = (currentData.devices || []).filter(d => isDeviceEnabled(d.address));
+      activeDevices.forEach(dev => {
+        const devType = dev.device_type || "other";
+        if (devType === "controller") {
+          const zCount = (dev.zones || []).length;
+          counts.climate += zCount;
+          counts.sensor += zCount * 2;
+          if (dev.has_dhw) counts.water_heater += 1;
+        } else if (dev.is_hvac || devType === "hvac" || devType === "fan") {
+          counts.fan += 1;
+          counts.button += 1;
+          getDeviceEntities(dev).forEach(e => {
+            if (e.domain === "sensor") counts.sensor += 1;
+            else if (e.domain === "binary_sensor") counts.binary_sensor += 1;
+          });
+        } else if (devType === "trv") {
+          // ramses_nvs_storage.cpp enables heat_demand, battery_level, battery_low by default
+          counts.sensor += 2;
+          counts.binary_sensor += 1;
+        } else if (devType === "opentherm") {
+          // ramses_nvs_storage.cpp enables all 3 sensors + 2 binary sensors by default
+          counts.sensor += 3;
+          counts.binary_sensor += 2;
+        } else if (devType === "relay") {
+          // ramses_nvs_storage.cpp enables relay_demand by default
+          counts.sensor += 1;
+        } else if (devType === "sensor") {
+          const sensorEnts = getDeviceEntities(dev).filter(e => e.domain === "sensor").length;
+          counts.sensor += Math.max(1, sensorEnts);
+        } else if (devType === "ufc") {
+          counts.sensor += (dev.zones || []).length;
+          getDeviceEntities(dev).forEach(e => {
+            if (e.configKey) {
+              if (e.domain === "sensor") counts.sensor += 1;
+              else if (e.domain === "binary_sensor") counts.binary_sensor += 1;
+            }
+          });
+        }
+      });
+
+      return counts;
+    }
+
+    function evaluateSlotCapacity() {
+      const slots = currentData.entity_slots || {};
+      const projected = computeProjectedDomainCounts();
+      const exceeded = [];
+      const low = [];
+      const dropped = [];
+      const summary = [];
+
+      SLOT_DOMAIN_META.forEach(meta => {
+        const info = slots[meta.key];
+        if (!info || !info.limit) return;
+        const proj = projected[meta.key] || 0;
+        const ratio = proj / info.limit;
+        const isOver = proj > info.limit || (info.dropped && info.dropped > 0);
+        const isLow = !isOver && ratio >= 0.8;
+
+        if (proj > 0 || info.used > 0 || (info.dropped && info.dropped > 0)) {
+          summary.push({
+            label: meta.label,
+            proj,
+            limit: info.limit,
+            dropped: info.dropped || 0,
+            cls: isOver ? "crit" : (isLow ? "warn" : "")
+          });
+        }
+        if (proj > info.limit) {
+          exceeded.push(`${meta.label}: ${proj}/${info.limit} slots (${proj - info.limit} will not fit; raise ${meta.yamlOption})`);
+        }
+        if (info.dropped && info.dropped > 0) {
+          dropped.push(`${meta.label}: ${info.dropped} dropped on last boot (${info.used}/${info.limit} active)`);
+        }
+        if (isLow) {
+          low.push(`${meta.label}: ${proj}/${info.limit} slots (${Math.round(ratio * 100)}%)`);
+        }
+      });
+
+      return { exceeded, dropped, low, summary };
+    }
+
+    function updateSlotCapacityBanner() {
+      const banner = document.getElementById("slot-capacity-banner");
+      const icon = document.getElementById("slot-banner-icon");
+      const title = document.getElementById("slot-banner-title");
+      const desc = document.getElementById("slot-banner-desc");
+      const summaryEl = document.getElementById("slot-usage-summary");
+
+      const status = evaluateSlotCapacity();
+
+      if (summaryEl) {
+        summaryEl.innerHTML = status.summary
+          .map(s => `<span class="slot-chip ${s.cls}" title="Projected / Firmware slot limit">${s.label}: ${s.proj}/${s.limit}</span>`)
+          .join("");
+      }
+
+      if (!banner) return;
+      banner.classList.remove("slot-banner-warning", "slot-banner-danger");
+
+      if (status.exceeded.length > 0 || status.dropped.length > 0) {
+        banner.style.display = "block";
+        banner.classList.add("slot-banner-danger");
+        if (icon) icon.innerText = "🚨";
+        if (title) title.innerText = "Entity Slot Limit Exceeded";
+        const details = [...status.exceeded, ...status.dropped].join(" • ");
+        if (desc) {
+          desc.innerText = `${details}. Disable unused devices, increase the max_* limit in ramses_discovery YAML, or export static YAML (no dynamic slot limit).`;
+        }
+      } else if (status.low.length > 0) {
+        banner.style.display = "block";
+        banner.classList.add("slot-banner-warning");
+        if (icon) icon.innerText = "⚠️";
+        if (title) title.innerText = "Running Low on Entity Slots";
+        if (desc) {
+          desc.innerText = `${status.low.join(" • ")}. For larger installations, raise max_sensors / max_binary_sensors in ramses_discovery YAML or export static YAML.`;
+        }
+      } else {
+        banner.style.display = "none";
+      }
+    }
+
     function updateSetupBanner() {
       const banner = document.getElementById("ha-setup-banner");
       const icon = document.getElementById("ha-status-icon");
@@ -2018,6 +2207,18 @@
     function applyToHomeAssistant() {
       if (!hasUnsavedChanges()) {
         return;
+      }
+
+      const slotStatus = evaluateSlotCapacity();
+      if (slotStatus.exceeded.length > 0) {
+        const proceed = confirm(
+          "Warning: Your enabled devices exceed the firmware's reserved entity slots:\n\n" +
+          slotStatus.exceeded.join("\n") +
+          "\n\nExcess entities will be skipped on reboot unless you disable some devices, raise max_* in YAML, or export static YAML.\n\nApply anyway?"
+        );
+        if (!proceed) {
+          return;
+        }
       }
 
       const jsonStr = buildConfigJson();

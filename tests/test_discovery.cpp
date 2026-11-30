@@ -397,6 +397,12 @@ void test_json_generation_and_device_yaml() {
   TEST_ASSERT(json.find("\"opcode_name\": \"Device Info / Signature\"") !=
                   std::string::npos,
               "JSON contains decoded opcode name");
+  TEST_ASSERT(json.find("\"entity_slots\":") != std::string::npos,
+              "JSON contains entity_slots telemetry");
+  TEST_ASSERT(json.find("\"dropped_entities\":") != std::string::npos,
+              "JSON contains dropped_entities count");
+  TEST_ASSERT(json.find("\"sensor\": {\"used\":") != std::string::npos,
+              "JSON contains sensor slot stats");
 }
 
 void test_traffic_stream_and_foldout_decoding() {

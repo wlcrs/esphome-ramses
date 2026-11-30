@@ -45,6 +45,12 @@ RamsesDiscoveryComponent = ramses_discovery_ns.class_(
 CONF_RAMSES_ESP_ID = "ramses_esp_id"
 CONF_ACTIVE_PROBING = "active_probing"
 CONF_PROBING_INTERVAL = "probing_interval"
+CONF_MAX_SENSORS = "max_sensors"
+CONF_MAX_BINARY_SENSORS = "max_binary_sensors"
+CONF_MAX_CLIMATES = "max_climates"
+CONF_MAX_FANS = "max_fans"
+CONF_MAX_WATER_HEATERS = "max_water_heaters"
+CONF_MAX_BUTTONS = "max_buttons"
 
 schema_dict = {
     cv.GenerateID(): cv.declare_id(RamsesDiscoveryComponent),
@@ -53,6 +59,12 @@ schema_dict = {
     cv.Optional(
         CONF_PROBING_INTERVAL, default="30s"
     ): cv.positive_time_period_milliseconds,
+    cv.Optional(CONF_MAX_SENSORS, default=96): cv.int_range(min=1, max=255),
+    cv.Optional(CONF_MAX_BINARY_SENSORS, default=32): cv.int_range(min=1, max=255),
+    cv.Optional(CONF_MAX_CLIMATES, default=16): cv.int_range(min=1, max=64),
+    cv.Optional(CONF_MAX_FANS, default=8): cv.int_range(min=1, max=32),
+    cv.Optional(CONF_MAX_WATER_HEATERS, default=4): cv.int_range(min=1, max=16),
+    cv.Optional(CONF_MAX_BUTTONS, default=8): cv.int_range(min=1, max=32),
 }
 
 if HAS_WEB_SERVER:
@@ -85,18 +97,46 @@ async def to_code(config):
     cg.add(var.set_active_probing(config[CONF_ACTIVE_PROBING]))
     cg.add(var.set_probing_interval(config[CONF_PROBING_INTERVAL]))
 
-    cg.add_define("USE_SENSOR")
-    cg.add_define("ESPHOME_ENTITY_SENSOR_COUNT", 32)
-    cg.add_define("USE_BINARY_SENSOR")
-    cg.add_define("ESPHOME_ENTITY_BINARY_SENSOR_COUNT", 16)
-    cg.add_define("USE_CLIMATE")
-    cg.add_define("ESPHOME_ENTITY_CLIMATE_COUNT", 16)
-    cg.add_define("USE_FAN")
-    cg.add_define("ESPHOME_ENTITY_FAN_COUNT", 8)
-    cg.add_define("USE_WATER_HEATER")
-    cg.add_define("ESPHOME_ENTITY_WATER_HEATER_COUNT", 4)
-    cg.add_define("USE_BUTTON")
-    cg.add_define("ESPHOME_ENTITY_BUTTON_COUNT", 4)
+    slot_reservations = (
+        (
+            "sensor",
+            "USE_SENSOR",
+            "ESPHOME_ENTITY_SENSOR_COUNT",
+            config[CONF_MAX_SENSORS],
+        ),
+        (
+            "binary_sensor",
+            "USE_BINARY_SENSOR",
+            "ESPHOME_ENTITY_BINARY_SENSOR_COUNT",
+            config[CONF_MAX_BINARY_SENSORS],
+        ),
+        (
+            "climate",
+            "USE_CLIMATE",
+            "ESPHOME_ENTITY_CLIMATE_COUNT",
+            config[CONF_MAX_CLIMATES],
+        ),
+        ("fan", "USE_FAN", "ESPHOME_ENTITY_FAN_COUNT", config[CONF_MAX_FANS]),
+        (
+            "water_heater",
+            "USE_WATER_HEATER",
+            "ESPHOME_ENTITY_WATER_HEATER_COUNT",
+            config[CONF_MAX_WATER_HEATERS],
+        ),
+        (
+            "button",
+            "USE_BUTTON",
+            "ESPHOME_ENTITY_BUTTON_COUNT",
+            config[CONF_MAX_BUTTONS],
+        ),
+    )
+    if hasattr(CORE, "platform_counts"):
+        for platform_name, _, _, reserve in slot_reservations:
+            CORE.platform_counts[platform_name] += reserve
+    else:
+        for _, use_define, count_define, reserve in slot_reservations:
+            cg.add_define(use_define)
+            cg.add_define(count_define, reserve)
 
     from esphome.const import (
         DEVICE_CLASS_BATTERY,

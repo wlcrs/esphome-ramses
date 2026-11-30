@@ -51,6 +51,7 @@ void test_nvs_save_load_clear() {
 
 void test_dynamic_entity_instantiation() {
   std::cout << "\n--- Testing Dynamic Entity Factory from JSON Config ---\n";
+  App.clear_entities();
   auto &nvs = RamsesNvsStorage::instance();
 
   std::string complex_json = R"({
@@ -135,6 +136,64 @@ void test_dynamic_entity_instantiation() {
             << " dynamic Home Assistant entities.\n";
 }
 
+void test_slot_capacity_limits() {
+  std::cout << "\n--- Testing Entity Slot Capacity Guards & Stats ---\n";
+  App.clear_entities();
+  auto &nvs = RamsesNvsStorage::instance();
+
+  // Simulate 2 static YAML sensors registered prior to NVS loading
+  App.sensors_.push_back(nullptr);
+  App.sensors_.push_back(nullptr);
+
+  // Build an oversized installation: 12 zones (24 sensors + 12 climates) +
+  // 40 TRVs (80 sensors + 40 binary sensors) = 104 dynamic sensors + 40 binary
+  std::string big_json =
+      R"({"version":1,"devices":[{"address":"01:145678","type":"controller","name":"Evohome","zones":[)";
+  for (int z = 0; z < 12; z++) {
+    if (z > 0)
+      big_json += ",";
+    big_json += R"({"index":)" + std::to_string(z) + R"(,"name":"Zone )" +
+                std::to_string(z) +
+                R"(","climate":true,"temp":true,"setpoint":true})";
+  }
+  big_json += R"(],"dhw":true})";
+  for (int t = 1; t <= 40; t++) {
+    char addr[16];
+    snprintf(addr, sizeof(addr), "04:%06d", t);
+    big_json += R"(,{"address":")" + std::string(addr) +
+                R"(","type":"trv","name":"TRV )" + std::to_string(t) + R"("})";
+  }
+  big_json += "]}";
+
+  size_t count = nvs.instantiate_from_json(big_json, nullptr);
+  const auto stats = nvs.get_slot_stats();
+
+  TEST_ASSERT(stats.sensor.limit == 96, "Default sensor slot limit is 96");
+  TEST_ASSERT(stats.sensor.static_used == 2,
+              "Static sensor count accounts for 2 pre-existing YAML sensors");
+  TEST_ASSERT(App.get_sensors().size() == 96,
+              "App sensors capped cleanly at 96 without overflow");
+  TEST_ASSERT(stats.sensor.used == 96, "Sensor slot stats report 96 used");
+  TEST_ASSERT(stats.sensor.dropped == 10,
+              "Sensor slot stats report 10 dropped sensors (104 + 2 - 96)");
+
+  TEST_ASSERT(stats.binary_sensor.limit == 32,
+              "Default binary_sensor slot limit is 32");
+  TEST_ASSERT(App.get_binary_sensors().size() == 32,
+              "App binary_sensors capped cleanly at 32 without overflow");
+  TEST_ASSERT(stats.binary_sensor.dropped == 8,
+              "Binary sensor slot stats report 8 dropped (40 - 32)");
+
+  TEST_ASSERT(App.get_climates().size() == 12,
+              "All 12 Evohome zone climates registered");
+  TEST_ASSERT(App.get_water_heaters().size() == 1,
+              "DHW water_heater registered");
+  TEST_ASSERT(nvs.get_dropped_count() == 18,
+              "Total dropped entity count is 18");
+  TEST_ASSERT(count == 94 + 32 + 12 + 1,
+              "Returned dynamic count excludes dropped and static entities");
+}
+
 int main() {
   std::cout << "========================================\n";
   std::cout << "Running RAMSES NVS & Dynamic Entity Tests\n";
@@ -142,6 +201,7 @@ int main() {
 
   test_nvs_save_load_clear();
   test_dynamic_entity_instantiation();
+  test_slot_capacity_limits();
 
   std::cout << "\n========================================\n";
   std::cout << "Results: " << tests_passed << "/" << tests_run
