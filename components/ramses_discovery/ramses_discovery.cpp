@@ -923,11 +923,15 @@ void RamsesDiscoveryComponent::on_message(
 void RamsesDiscoveryComponent::process_controller_packet(
     DiscoveredDevice &dev, const ramses_esp::RamsesMessage &msg,
     uint16_t opcode) {
+  static constexpr uint8_t MAX_EVOHOME_ZONES = 12;
+
   if (opcode == 0x30C9) {
     auto dec =
         ramses_esp::TemperaturePayload::decode(msg.payload, msg.n_payload);
     if (dec.has_value()) {
       for (const auto &item : dec->zones) {
+        if (item.zone_index >= MAX_EVOHOME_ZONES || !item.is_valid)
+          continue;
         DiscoveredZone &zone = dev.zones[item.zone_index];
         zone.index = item.zone_index;
         zone.last_temp = item.temperature;
@@ -938,6 +942,8 @@ void RamsesDiscoveryComponent::process_controller_packet(
     auto dec = ramses_esp::SetpointPayload::decode(msg.payload, msg.n_payload);
     if (dec.has_value()) {
       for (const auto &item : dec->zones) {
+        if (item.zone_index >= MAX_EVOHOME_ZONES || !item.is_valid)
+          continue;
         DiscoveredZone &zone = dev.zones[item.zone_index];
         zone.index = item.zone_index;
         zone.last_setpoint = item.setpoint;
@@ -946,7 +952,7 @@ void RamsesDiscoveryComponent::process_controller_packet(
     }
   } else if (opcode == 0x0004) {
     auto dec = ramses_esp::ZoneNamePayload::decode(msg.payload, msg.n_payload);
-    if (dec.has_value()) {
+    if (dec.has_value() && dec->zone_index < MAX_EVOHOME_ZONES) {
       DiscoveredZone &zone = dev.zones[dec->zone_index];
       zone.index = dec->zone_index;
       zone.name = dec->name;

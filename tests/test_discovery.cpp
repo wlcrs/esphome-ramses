@@ -501,6 +501,37 @@ void test_ufc_discovery_and_30c9() {
               "JSON reports UFH Controller type_label");
 }
 
+void test_controller_zone_bounds_and_sentinels() {
+  std::cout << "\n--- Testing Controller Zone Bounds & 0x7FFF Sentinels ---\n";
+  RamsesDiscoveryComponent discovery;
+
+  // 30C9: Zone 0 valid (21.20 C), Zone 1 invalid (0x7FFF), FA & E1 out of
+  // range
+  discovery.on_message(
+      parse_msg("045  I --- 01:145678 --:------ 01:145678 30C9 012 "
+                "000848017FFFFA0848E10848"));
+  // 2309: Zone 2 valid (20.00 C), Zone 3 invalid (0x7FFF), FC out of range
+  discovery.on_message(parse_msg(
+      "045  I --- 01:145678 --:------ 01:145678 2309 009 0207D0037FFFFC07D0"));
+  // 0004: Domain FA ("DHW") must not create a zone
+  discovery.on_message(
+      parse_msg("045 RP --- 01:145678 18:005612 --:------ 0004 022 "
+                "FA004448570000000000000000000000000000000000"));
+
+  const auto &ctl = discovery.get_devices().at("01:145678");
+  TEST_ASSERT(ctl.zones.size() == 2,
+              "Controller keeps only valid zones 0 and 2");
+  TEST_ASSERT(ctl.zones.count(0) == 1 && ctl.zones.at(0).has_temp,
+              "Zone 0 has valid temperature");
+  TEST_ASSERT(ctl.zones.count(2) == 1 && ctl.zones.at(2).has_setpoint,
+              "Zone 2 has valid setpoint");
+  TEST_ASSERT(ctl.zones.count(1) == 0, "Zone 1 (0x7FFF temp) ignored");
+  TEST_ASSERT(ctl.zones.count(3) == 0, "Zone 3 (0x7FFF setpoint) ignored");
+  TEST_ASSERT(ctl.zones.count(0xE1) == 0, "Circuit 0xE1 ignored on CTL");
+  TEST_ASSERT(ctl.zones.count(0xFA) == 0, "Domain 0xFA ignored on CTL");
+  TEST_ASSERT(ctl.zones.count(0xFC) == 0, "Domain 0xFC ignored on CTL");
+}
+
 int main() {
   std::cout << "========================================\n";
   std::cout << "Running Ramses Discovery Platform Unit Tests\n";
@@ -514,6 +545,7 @@ int main() {
   test_json_generation_and_device_yaml();
   test_traffic_stream_and_foldout_decoding();
   test_ufc_discovery_and_30c9();
+  test_controller_zone_bounds_and_sentinels();
 
   std::cout << "\n========================================\n";
   std::cout << "Results: " << tests_passed << "/" << tests_run
