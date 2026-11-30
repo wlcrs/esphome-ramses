@@ -54,7 +54,7 @@ The `ramses_discovery` component acts as an automated network inspector. It cont
 
 ### Key Features
 - **Live Web Dashboard**: An embedded, responsive web UI hosted directly on the ESP at `http://<esp-ip>/ramses` (or `/discovery`).
-- **Active Probing**: Periodically transmits discovery queries (`0x0008`, `0x10E0`, `0x2309`, etc.) to prompt controllers and ventilation units to announce their zone schedules, zone names, and device parameters.
+- **Active Probing**: Periodically transmits discovery queries (`0x0008`, `0x10E0`, `0x2309`, etc.) to prompt controllers and ventilation units to announce their zone schedules, zone names, and device parameters. Setting `active_probing: false` also disables automatic active polling of discovered devices.
 - **YAML Generation**: Formats all identified devices and zones into complete, copy-paste `ramses_devices` YAML blocks.
 - **Persistent Storage (NVS) & Zero-Reflash**: Saves the detected configuration into NVS so entities dynamically register on boot without re-flashing.
 - **REST API Endpoints**:
@@ -222,6 +222,13 @@ Monitors binary equipment states and alerts.
 | `battery_low` | True when a battery-powered device (TRV/sensor) indicates low battery. |
 | `actuator_relay` | True when an actuator relay contact is energized. |
 
+### Active Polling
+
+When native ESPHome components (`ramses_devices` or `ramses_discovery` with `active_probing: true`) are used, `ramses_esp` automatically enables active RF polling using the same schedules and payloads as upstream `ramses_rf` (querying controller modes/names/zone modes, OpenTherm telemetry excluding Data-ID `0x00`, UFH controllers, and MVHR filter/keep-alive frames while excluding battery-powered devices). Standalone `ramses_esp` gateway setups without native entities register no polling tasks.
+
+> [!NOTE]
+> **Automatic Yield to External Gateways**: Active polling is automatically disabled whenever a TCP client (such as Home Assistant's `ramses_cc` integration) is connected to the `ramses_esp` TCP server, as the connected client is expected to run its own polling. Active polling resumes automatically once all TCP clients disconnect.
+
 ### Complete `ramses_devices` Example
 
 ```yaml
@@ -376,7 +383,7 @@ In this mode, the ESP acts as a bridge, exposing a bidirectional ASCII stream se
 
 ### 1. TCP Socket Mode (Default)
 
-Configure `ramses_esp` with a TCP server port (default: `6638`):
+Configure `ramses_esp` with a TCP server port (default: `6638`). Whenever a TCP client such as `ramses_cc` connects, built-in active polling is automatically disabled so `ramses_cc` manages all RF polling without duplicate queries:
 
 ```yaml
 external_components:
@@ -424,7 +431,8 @@ See [`esp32-c6-ramses-mqtt.yaml`](esp32-c6-ramses-mqtt.yaml) for a complete MQTT
 | **`gdo0_pin`** | **Required**, Pin | — | CC1101 GDO0 pin for packet TX. |
 | **`gdo2_pin`** | **Required**, Pin | — | CC1101 GDO2 pin connected to ESP32 UART RX for continuous bitstream reception. |
 | **`uart_num`** | Optional, Integer | `1` | ESP32 hardware UART peripheral number (0–2). |
-| **`port`** | Optional, Integer | `6638` | TCP port for the HGI80 ASCII stream server (used by `ramses_cc`). |
+| **`port`** | Optional, Integer | `6638` | TCP port for the HGI80 ASCII stream server (used by `ramses_cc`). Connecting any TCP client automatically disables built-in active polling, assuming the client runs its own polling. |
+| **`gateway_address`** | Optional, String | `"18:000730"` | HGI80 source address used for outbound active polling and discovery query frames. |
 | **`on_message`** | Optional, Automation | — | Automation trigger fired whenever a valid RAMSES frame is received (passes the HGI80 string `x`). |
 
 ---

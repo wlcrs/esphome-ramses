@@ -14,7 +14,17 @@ namespace ramses_devices {
 
 static const char *const TAG = "ramses_climate";
 
-void RamsesClimate::setup() { this->setup_base(); }
+void RamsesClimate::setup() {
+  this->setup_base();
+#ifdef USE_ESP_IDF
+  if (this->parent_ != nullptr && this->device_address_.is_valid) {
+    this->parent_->register_polled_device(this->device_address_,
+                                          ramses_esp::PollerDeviceType::AUTO);
+    this->parent_->register_polled_zone(this->device_address_,
+                                        this->zone_index_);
+  }
+#endif
+}
 
 climate::ClimateTraits RamsesClimate::traits() {
   auto traits = climate::ClimateTraits();

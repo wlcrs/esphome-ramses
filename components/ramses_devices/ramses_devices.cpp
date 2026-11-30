@@ -427,6 +427,16 @@ void RamsesSensor::handle_message(const ramses_esp::RamsesMessage &msg) {
 
 void RamsesSensor::setup() {
   this->setup_base();
+#ifdef USE_ESP_IDF
+  if (this->parent_ != nullptr && this->device_address_.is_valid) {
+    this->parent_->register_polled_device(this->device_address_,
+                                          ramses_esp::PollerDeviceType::AUTO);
+    if (this->device_address_.dev_class == 1 && this->zone_index_.has_value()) {
+      this->parent_->register_polled_zone(this->device_address_,
+                                          *this->zone_index_);
+    }
+  }
+#endif
   if (!this->has_accuracy_decimals()) {
     this->set_accuracy_decimals(
         SENSOR_SPECS[static_cast<size_t>(this->sensor_type_)]
@@ -564,7 +574,15 @@ static const BinarySensorSpec BINARY_SENSOR_SPECS[] = {
      3},
 };
 
-void RamsesBinarySensor::setup() { this->setup_base(); }
+void RamsesBinarySensor::setup() {
+  this->setup_base();
+#ifdef USE_ESP_IDF
+  if (this->parent_ != nullptr && this->device_address_.is_valid) {
+    this->parent_->register_polled_device(this->device_address_,
+                                          ramses_esp::PollerDeviceType::AUTO);
+  }
+#endif
+}
 
 bool RamsesBinarySensor::matches_opcode(uint16_t opcode) const {
   const auto &spec =

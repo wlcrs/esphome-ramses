@@ -59,6 +59,13 @@ struct RamsesAddress {
   bool operator!=(const RamsesAddress &other) const {
     return !(*this == other);
   }
+  bool operator<(const RamsesAddress &other) const {
+    if (dev_class != other.dev_class)
+      return dev_class < other.dev_class;
+    if (id != other.id)
+      return id < other.id;
+    return is_valid < other.is_valid;
+  }
 };
 
 class RamsesMessageBuilder;

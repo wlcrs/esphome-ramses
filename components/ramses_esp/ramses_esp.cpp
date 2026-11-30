@@ -19,6 +19,11 @@ namespace ramses_esp {
 void RamsesESPComponent::setup() {
   ESP_LOGCONFIG(TAG, "Setting up RAMSES ESP component...");
 
+  this->poller_.set_gateway_address(this->gateway_address_);
+  // Active polling runs automatically for registered native entities/discovery
+  // unless a TCP client (e.g. ramses_cc) connects and takes over polling.
+  this->poller_.set_enabled(true);
+
   this->radio_mutex_ = xSemaphoreCreateMutex();
   this->rx_msg_queue_ = xQueueCreate(16, sizeof(RamsesMessage));
   this->tx_msg_queue_ = xQueueCreate(8, sizeof(RamsesMessage));
@@ -132,11 +137,27 @@ void RamsesESPComponent::start_tcp_server() {
   ESP_LOGI(TAG, "RAMSES HGI80 TCP Server listening on port %u", this->port_);
 }
 
+void RamsesESPComponent::register_polled_device(const RamsesAddress &addr,
+                                                PollerDeviceType type) {
+  uint64_t now_ms = static_cast<uint64_t>(esp_timer_get_time() / 1000ULL);
+  this->poller_.register_device(addr, type, now_ms);
+}
+
+void RamsesESPComponent::register_polled_zone(const RamsesAddress &ctl_addr,
+                                              uint8_t zone_index,
+                                              bool has_sensor) {
+  uint64_t now_ms = static_cast<uint64_t>(esp_timer_get_time() / 1000ULL);
+  this->poller_.register_zone(ctl_addr, zone_index, has_sensor, now_ms);
+}
+
 void RamsesESPComponent::loop() {
+  uint64_t now_ms = static_cast<uint64_t>(esp_timer_get_time() / 1000ULL);
+
   // 1. Drain decoded incoming RAMSES messages from Radio queue
   RamsesMessage rx_msg;
   while (this->rx_msg_queue_ != nullptr &&
          xQueueReceive(this->rx_msg_queue_, &rx_msg, 0) == pdTRUE) {
+    this->poller_.on_message(rx_msg, now_ms);
     std::string hgi80 = rx_msg.to_hgi80();
     this->broadcast_hgi80(hgi80);
     for (auto &cb : this->on_message_callbacks_) {
@@ -149,9 +170,13 @@ void RamsesESPComponent::loop() {
 
   // 2. Accept and manage TCP clients
   this->handle_tcp_clients();
+  this->poller_.set_tcp_client_connected(!this->client_fds_.empty());
 
-  // 3. Process outbound RAMSES messages
+  // 3. Process outbound RAMSES messages and scheduled active polls
   if (!this->paused_) {
+    this->poller_.tick(now_ms, [this](const RamsesMessage &msg) {
+      return this->send_message(msg);
+    });
     this->process_tx_queue();
   }
 }
@@ -176,6 +201,9 @@ void RamsesESPComponent::handle_tcp_clients() {
     this->client_fds_.push_back(client_fd);
     ESP_LOGI(TAG, "TCP Client connected from %s (Total clients: %d)",
              inet_ntoa(source_addr.sin_addr), (int)this->client_fds_.size());
+    if (this->client_fds_.size() == 1) {
+      ESP_LOGI(TAG, "Active polling paused while TCP client is connected");
+    }
   }
 
   // Read data from existing clients
@@ -199,6 +227,9 @@ void RamsesESPComponent::handle_tcp_clients() {
       ESP_LOGI(TAG, "TCP Client disconnected");
       close(fd);
       it = this->client_fds_.erase(it);
+      if (this->client_fds_.empty()) {
+        ESP_LOGI(TAG, "All TCP clients disconnected; active polling resumed");
+      }
     } else {
       ++it;
     }
@@ -289,6 +320,10 @@ void RamsesESPComponent::dump_config() {
   }
   ESP_LOGCONFIG(TAG, "  UART Port: UART%d", this->uart_num_);
   ESP_LOGCONFIG(TAG, "  TCP Server Port: %u", this->port_);
+  ESP_LOGCONFIG(TAG, "  Gateway Address: %s",
+                this->gateway_address_.to_string().c_str());
+  ESP_LOGCONFIG(TAG,
+                "  Active Polling: AUTO (paused when TCP client connected)");
 }
 
 } // namespace ramses_esp

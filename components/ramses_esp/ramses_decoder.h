@@ -2,6 +2,7 @@
 
 #include "ramses_message.h"
 #include "struct.h"
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -32,6 +33,9 @@ struct TemperaturePayload {
 
   static std::optional<TemperaturePayload> decode(const uint8_t *payload,
                                                   size_t len);
+  static RamsesMessage encode_query(const RamsesAddress &src,
+                                    const RamsesAddress &dst,
+                                    uint8_t zone_index);
 };
 
 // ----------------------------------------------------------------------
@@ -83,6 +87,8 @@ struct SystemModePayload {
 
   static std::optional<SystemModePayload> decode(const uint8_t *payload,
                                                  size_t len);
+  static RamsesMessage encode_query(const RamsesAddress &src,
+                                    const RamsesAddress &dst);
   static RamsesMessage encode_write(const RamsesAddress &src,
                                     const RamsesAddress &dst, SystemMode mode);
 };
@@ -156,6 +162,9 @@ struct ZoneRolePayload {
 
   static std::optional<ZoneRolePayload> decode(const uint8_t *payload,
                                                size_t len);
+  static RamsesMessage encode_query(const RamsesAddress &src,
+                                    const RamsesAddress &dst,
+                                    uint8_t zone_index, uint8_t role = 0x04);
 };
 
 // ----------------------------------------------------------------------
@@ -288,6 +297,8 @@ struct FilterInfoPayload {
 
   static std::optional<FilterInfoPayload> decode(const uint8_t *payload,
                                                  size_t len);
+  static RamsesMessage encode_query(const RamsesAddress &src,
+                                    const RamsesAddress &dst);
 };
 
 // ----------------------------------------------------------------------
@@ -344,6 +355,8 @@ struct ActuatorStatePayload {
                                                     size_t len,
                                                     uint16_t opcode = 0x3EF0,
                                                     uint8_t src_dev_class = 0);
+  static RamsesMessage encode_query(const RamsesAddress &src,
+                                    const RamsesAddress &dst);
 };
 
 // ----------------------------------------------------------------------
@@ -392,6 +405,11 @@ struct DeviceInfoPayload {
 // Equivalent to: ramses_rf/payloads/opentherm.py:OpenthermPayload
 // ----------------------------------------------------------------------
 struct OpenThermPayload {
+  // Matches ramses_rf.protocol.opentherm.OPENTHERM_POLL_DATA_IDS (excludes
+  // status 0x00 and write-only 0x0E)
+  static constexpr std::array<uint8_t, 12> POLL_DATA_IDS = {
+      0x01, 0x05, 0x11, 0x12, 0x13, 0x19, 0x1A, 0x1B, 0x1C, 0x21, 0x38, 0x39};
+
   uint8_t msg_id{0};
   bool flame_active{false};
   bool fault_active{false};
@@ -402,6 +420,12 @@ struct OpenThermPayload {
 
   static std::optional<OpenThermPayload> decode(const uint8_t *payload,
                                                 size_t len);
+  static uint8_t compute_parity(uint32_t value);
+  static std::optional<std::array<uint8_t, 5>>
+  encode_query_payload(uint8_t data_id);
+  static std::optional<RamsesMessage> encode_query(const RamsesAddress &src,
+                                                   const RamsesAddress &dst,
+                                                   uint8_t data_id);
 };
 
 // ----------------------------------------------------------------------
@@ -419,6 +443,8 @@ struct DhwStatePayload {
                                                     size_t len);
   static std::optional<DhwStatePayload> decode_state(const uint8_t *payload,
                                                      size_t len);
+  static RamsesMessage encode_query(const RamsesAddress &src,
+                                    const RamsesAddress &dst);
   static RamsesMessage encode_write_setpoint(const RamsesAddress &src,
                                              const RamsesAddress &dst,
                                              float setpoint);

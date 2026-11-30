@@ -14,7 +14,15 @@ namespace ramses_devices {
 
 static const char *const TAG = "ramses_water_heater";
 
-void RamsesWaterHeater::setup() { this->setup_base(); }
+void RamsesWaterHeater::setup() {
+  this->setup_base();
+#ifdef USE_ESP_IDF
+  if (this->parent_ != nullptr && this->device_address_.is_valid) {
+    this->parent_->register_polled_device(this->device_address_,
+                                          ramses_esp::PollerDeviceType::AUTO);
+  }
+#endif
+}
 
 water_heater::WaterHeaterTraits RamsesWaterHeater::traits() {
   water_heater::WaterHeaterTraits traits;

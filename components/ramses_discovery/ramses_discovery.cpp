@@ -1,4 +1,5 @@
 #include "ramses_discovery.h"
+#include "components/ramses_esp/ramses_poller.h"
 #if __has_include("esphome/components/ramses_discovery/ramses_nvs_storage.h")
 #include "esphome/components/ramses_discovery/ramses_nvs_storage.h"
 #else
@@ -706,6 +707,9 @@ void RamsesDiscoveryComponent::setup() {
 
 #ifdef USE_ESP_IDF
   if (this->parent_ != nullptr) {
+    if (this->poller_ == nullptr) {
+      this->poller_ = &this->parent_->poller();
+    }
     this->parent_->add_raw_message_callback(
         [this](const ramses_esp::RamsesMessage &msg) {
           this->on_message(msg);
@@ -824,6 +828,48 @@ DiscoveredDevice &RamsesDiscoveryComponent::get_or_create_device(
   return this->devices_[key];
 }
 
+static ramses_esp::PollerDeviceType
+map_discovered_type(const DiscoveredDevice &dev) {
+  const uint8_t dc = dev.address.dev_class;
+  if (dc == 3 || dc == 4 || dc == 7 || dc == 22 || dc == 29 || dc == 34 ||
+      dc == 37 || dev.device_type == "trv" || dev.device_type == "remote") {
+    return ramses_esp::PollerDeviceType::BATTERY;
+  }
+  if (dev.device_type == "gateway" || dc == 18)
+    return ramses_esp::PollerDeviceType::HGI;
+  if (dev.device_type == "controller")
+    return ramses_esp::PollerDeviceType::CTL;
+  if (dev.device_type == "ufc")
+    return ramses_esp::PollerDeviceType::UFC;
+  if (dev.device_type == "opentherm")
+    return ramses_esp::PollerDeviceType::OTB;
+  if (dev.device_type == "relay")
+    return ramses_esp::PollerDeviceType::BDR;
+  if (dev.device_type == "hvac")
+    return ramses_esp::PollerDeviceType::FAN;
+  if (dev.device_type == "sensor" && dc == 32)
+    return ramses_esp::PollerDeviceType::CO2;
+  return ramses_esp::PollerDeviceType::DEFAULT;
+}
+
+void RamsesDiscoveryComponent::sync_device_to_poller(
+    const DiscoveredDevice &dev) {
+  if (this->poller_ == nullptr || !this->active_probing_)
+    return;
+#ifdef USE_ESP_IDF
+  uint64_t now_ms = millis();
+#else
+  uint64_t now_ms = 0;
+#endif
+  ramses_esp::PollerDeviceType ptype = map_discovered_type(dev);
+  this->poller_->reclassify_device(dev.address, ptype, now_ms);
+  if (ptype == ramses_esp::PollerDeviceType::CTL) {
+    for (const auto &zkv : dev.zones) {
+      this->poller_->register_zone(dev.address, zkv.first, false, now_ms);
+    }
+  }
+}
+
 static bool is_fan_source_signature(const ramses_esp::RamsesMessage &msg,
                                     uint16_t opcode) {
   return (opcode == 0x31D9 && msg.type == ramses_esp::RAMSES_MSG_I) ||
@@ -919,6 +965,7 @@ void RamsesDiscoveryComponent::on_message(
       } else {
         this->process_sensor_packet(dev, msg, opcode);
       }
+      this->sync_device_to_poller(dev);
     }
   }
 
@@ -979,10 +1026,12 @@ void RamsesDiscoveryComponent::on_message(
               dst_dev.hvac_scheme = src_dev.hvac_scheme;
               dst_dev.oem_name = src_dev.oem_name;
             }
+            this->sync_device_to_poller(src_dev);
           }
         }
         this->process_hvac_packet(dst_dev, msg, opcode);
       }
+      this->sync_device_to_poller(dst_dev);
     }
   }
 
@@ -1357,8 +1406,7 @@ void RamsesDiscoveryComponent::probe_pending() {
   if (this->parent_ == nullptr)
     return;
 
-  ramses_esp::RamsesAddress hgi_src{
-      .dev_class = 18, .id = 0x005612, .is_valid = true};
+  ramses_esp::RamsesAddress hgi_src = this->parent_->get_gateway_address();
 
   if (this->devices_.empty()) {
     ESP_LOGI(

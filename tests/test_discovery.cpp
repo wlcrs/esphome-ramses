@@ -1,5 +1,6 @@
 #include "components/ramses_discovery/ramses_discovery.h"
 #include "components/ramses_esp/ramses_decoder.h"
+#include "components/ramses_esp/ramses_poller.h"
 #include "esphome/core/application.h"
 #include <cassert>
 #include <filesystem>
@@ -609,6 +610,84 @@ void test_quiet_co2_sensor_reclassification() {
               "Later I 31DA promotes reclassified device back to hvac");
 }
 
+void test_poller_integration_and_reclassification() {
+  std::cout << "\n--- Testing Discovery <-> RamsesPoller Synchronization ---\n";
+  RamsesDiscoveryComponent discovery;
+  RamsesPoller poller;
+  poller.set_enabled(true);
+  discovery.set_poller(&poller);
+
+  // 1. Controller + zone 0
+  discovery.on_message(
+      parse_msg("064  I --- 01:145678 --:------ 01:145678 30C9 003 000850"));
+  // 2. OTB
+  discovery.on_message(
+      parse_msg("045  I --- 10:048122 --:------ 10:048122 3EF0 003 003200"));
+  // 3. UFC
+  discovery.on_message(
+      parse_msg("060  I --- 02:088037 --:------ 02:088037 30C9 006 E107B1"));
+  // 4. Battery TRV (must produce 0 tasks)
+  discovery.on_message(
+      parse_msg("080  I --- 04:089123 --:------ 01:145678 3150 002 0064"));
+
+  auto count_tasks_for = [&](const std::string &addr_str, uint16_t opcode = 0) {
+    RamsesAddress addr = RamsesAddress::from_string(addr_str);
+    size_t count = 0;
+    for (const auto &[k, t] : poller.get_tasks()) {
+      if (k.device_addr == addr && (opcode == 0 || k.opcode == opcode))
+        count++;
+    }
+    return count;
+  };
+
+  // CTL has 5 device tasks (10E0, 1F41, 2E04, 313F, 1100) + 4 zone 0 tasks
+  TEST_ASSERT(count_tasks_for("01:145678") == 9,
+              "CTL 01:145678 registered 9 poller tasks");
+  // OTB has 10E0 + 3EF0 + 12 OpenTherm Data-IDs = 14
+  TEST_ASSERT(count_tasks_for("10:048122") == 14,
+              "OTB 10:048122 registered 14 poller tasks");
+  // UFC has 10E0 + 1F09 = 2
+  TEST_ASSERT(count_tasks_for("02:088037") == 2,
+              "UFC 02:088037 registered 2 poller tasks");
+  // TRV has 0
+  TEST_ASSERT(count_tasks_for("04:089123") == 0,
+              "Battery TRV 04:089123 has 0 poller tasks");
+
+  // 5. Quiet 32: CO2 sensor starts as FAN (10E0 + 10D0), then reclassifies
+  //    to sensor/CO2 after 3x I 1298 (dropping 10D0 and reverting 10E0 to
+  //    daily)
+  RamsesAddress co2_addr = RamsesAddress::from_string("32:090174");
+  discovery.on_message(
+      parse_msg("045  I --- 32:090174 --:------ 32:090174 1298 003 000258"));
+  TEST_ASSERT(count_tasks_for("32:090174") == 2 &&
+                  count_tasks_for("32:090174", 0x10D0) == 1,
+              "Initial 32:090174 schedules FAN tasks (10E0 + 10D0)");
+
+  discovery.on_message(
+      parse_msg("045  I --- 32:090174 --:------ 32:090174 1298 003 000258"));
+  discovery.on_message(
+      parse_msg("045  I --- 32:090174 --:------ 32:090174 1298 003 000258"));
+  TEST_ASSERT(count_tasks_for("32:090174") == 1 &&
+                  count_tasks_for("32:090174", 0x10D0) == 0,
+              "Reclassified 32:090174 prunes 10D0 and keeps only 10E0");
+  auto t_it =
+      poller.get_tasks().find(PollingTaskKey{co2_addr, 0x10E0, false, 0});
+  TEST_ASSERT(t_it != poller.get_tasks().end() &&
+                  t_it->second.interval_s == POLL_INTERVAL_DAILY_S,
+              "Reclassified 32:090174 reverts 10E0 to daily interval");
+
+  // 6. Passive discovery (active_probing = false) registers 0 poller tasks
+  RamsesDiscoveryComponent passive_disc;
+  RamsesPoller passive_poller;
+  passive_poller.set_enabled(true);
+  passive_disc.set_active_probing(false);
+  passive_disc.set_poller(&passive_poller);
+  passive_disc.on_message(
+      parse_msg("045  I --- 10:048122 --:------ 10:048122 3EF0 003 003200"));
+  TEST_ASSERT(passive_poller.get_tasks().empty(),
+              "Passive discovery (active_probing=false) adds 0 poller tasks");
+}
+
 int main() {
   std::cout << "========================================\n";
   std::cout << "Running Ramses Discovery Platform Unit Tests\n";
@@ -624,6 +703,7 @@ int main() {
   test_ufc_discovery_and_30c9();
   test_controller_zone_bounds_and_sentinels();
   test_quiet_co2_sensor_reclassification();
+  test_poller_integration_and_reclassification();
 
   std::cout << "\n========================================\n";
   std::cout << "Results: " << tests_passed << "/" << tests_run

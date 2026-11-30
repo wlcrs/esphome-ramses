@@ -31,6 +31,7 @@ CONF_GDO0_PIN = "gdo0_pin"
 CONF_GDO2_PIN = "gdo2_pin"
 CONF_UART_NUM = "uart_num"
 CONF_COMMAND = "command"
+CONF_GATEWAY_ADDRESS = "gateway_address"
 
 CONFIG_SCHEMA = cv.Schema(
     {
@@ -43,6 +44,7 @@ CONFIG_SCHEMA = cv.Schema(
         cv.Optional(CONF_GDO2_PIN): pins.gpio_output_pin_schema,
         cv.Optional(CONF_UART_NUM, default=1): cv.int_range(min=0, max=2),
         cv.Optional(CONF_PORT, default=6638): cv.port,
+        cv.Optional(CONF_GATEWAY_ADDRESS, default="18:000730"): cv.string,
         cv.Optional(CONF_ON_MESSAGE): automation.validate_automation(
             {
                 cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(RamsesMessageTrigger),
@@ -77,6 +79,7 @@ async def to_code(config):
 
     cg.add(var.set_uart_num(config[CONF_UART_NUM]))
     cg.add(var.set_port(config[CONF_PORT]))
+    cg.add(var.set_gateway_address(config[CONF_GATEWAY_ADDRESS]))
 
     for conf in config.get(CONF_ON_MESSAGE, []):
         trigger = cg.new_Pvariable(conf[CONF_TRIGGER_ID], var)
