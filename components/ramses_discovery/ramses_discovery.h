@@ -62,6 +62,8 @@ struct DiscoveredDevice {
   bool is_hvac{false};
   bool has_dhw{false};
   bool dhw_probed{false};
+  uint16_t co2_broadcast_count{0};
+  bool has_fan_evidence{false};
   int8_t last_rssi{0};
   uint32_t last_seen_ms{0};
   std::set<uint16_t> seen_opcodes;

@@ -532,6 +532,77 @@ void test_controller_zone_bounds_and_sentinels() {
   TEST_ASSERT(ctl.zones.count(0xFC) == 0, "Domain 0xFC ignored on CTL");
 }
 
+void test_quiet_co2_sensor_reclassification() {
+  std::cout << "\n--- Testing Quiet 32: CO2 Sensor Reclassification ---\n";
+  RamsesDiscoveryComponent discovery;
+
+  // 1. Standalone quiet 32: CO2 sensor broadcasting 3x I 1298 (600 ppm)
+  for (int i = 0; i < 3; ++i) {
+    discovery.on_message(
+        parse_msg("045  I --- 32:090174 --:------ 32:090174 1298 003 000258"));
+  }
+  const auto &co2_dev = discovery.get_devices().at("32:090174");
+  TEST_ASSERT(co2_dev.device_type == "sensor",
+              "Quiet 32: CO2 sensor reclassified from hvac to sensor");
+  TEST_ASSERT(!co2_dev.is_hvac, "Quiet 32: CO2 sensor has is_hvac == false");
+  TEST_ASSERT(co2_dev.last_telemetry.count("co2") == 1 &&
+                  std::abs(co2_dev.last_telemetry.at("co2") - 600.0f) < 0.1f,
+              "Quiet 32: CO2 telemetry is 600 ppm");
+
+  std::string co2_yaml = discovery.generate_device_yaml(co2_dev);
+  TEST_ASSERT(co2_yaml.find("type: co2") != std::string::npos,
+              "CO2 sensor YAML emits type: co2");
+  TEST_ASSERT(co2_yaml.find("fan:") == std::string::npos,
+              "CO2 sensor YAML does NOT emit fan platform");
+
+  // 4th I 1298 (800 ppm) continues updating telemetry via process_sensor_packet
+  discovery.on_message(
+      parse_msg("045  I --- 32:090174 --:------ 32:090174 1298 003 000320"));
+  TEST_ASSERT(std::abs(co2_dev.last_telemetry.at("co2") - 800.0f) < 0.1f,
+              "Reclassified 32: CO2 sensor updates to 800 ppm");
+
+  // 2. Gateway RQ 2411 probe does NOT prevent quiet CO2 reclassification
+  discovery.on_message(
+      parse_msg("045 RQ --- 18:000001 32:090175 --:------ 2411 001 00"));
+  for (int i = 0; i < 3; ++i) {
+    discovery.on_message(
+        parse_msg("045  I --- 32:090175 --:------ 32:090175 1298 003 000258"));
+  }
+  const auto &probed_co2 = discovery.get_devices().at("32:090175");
+  TEST_ASSERT(probed_co2.device_type == "sensor" && !probed_co2.is_hvac,
+              "Gateway RQ 2411 does not block 32: CO2 reclassification");
+
+  // 3. Integrated-CO2 fan emitting I 31DA + 3x I 1298 stays hvac
+  discovery.on_message(parse_msg(
+      "072  I --- 32:150000 63:262142 --:------ 31DA 030 "
+      "00EE180800085C0000000000000000000000000000000000000000000000"));
+  for (int i = 0; i < 3; ++i) {
+    discovery.on_message(
+        parse_msg("045  I --- 32:150000 --:------ 32:150000 1298 003 000258"));
+  }
+  const auto &int_fan = discovery.get_devices().at("32:150000");
+  TEST_ASSERT(int_fan.device_type == "hvac" && int_fan.is_hvac,
+              "Fan with I 31DA + I 1298 stays hvac");
+
+  // 4. Fan receiving RQ 2411 from a bound remote stays hvac
+  discovery.on_message(
+      parse_msg("045 RQ --- 37:169161 32:150001 --:------ 2411 001 00"));
+  for (int i = 0; i < 3; ++i) {
+    discovery.on_message(
+        parse_msg("045  I --- 32:150001 --:------ 32:150001 1298 003 000258"));
+  }
+  const auto &rem_fan = discovery.get_devices().at("32:150001");
+  TEST_ASSERT(rem_fan.device_type == "hvac" && rem_fan.is_hvac,
+              "Fan receiving remote RQ 2411 stays hvac");
+
+  // 5. Reclassified 32:090174 that later emits I 31DA promotes back to hvac
+  discovery.on_message(parse_msg(
+      "072  I --- 32:090174 63:262142 --:------ 31DA 030 "
+      "00EE180800085C0000000000000000000000000000000000000000000000"));
+  TEST_ASSERT(co2_dev.device_type == "hvac" && co2_dev.is_hvac,
+              "Later I 31DA promotes reclassified device back to hvac");
+}
+
 int main() {
   std::cout << "========================================\n";
   std::cout << "Running Ramses Discovery Platform Unit Tests\n";
@@ -546,6 +617,7 @@ int main() {
   test_traffic_stream_and_foldout_decoding();
   test_ufc_discovery_and_30c9();
   test_controller_zone_bounds_and_sentinels();
+  test_quiet_co2_sensor_reclassification();
 
   std::cout << "\n========================================\n";
   std::cout << "Results: " << tests_passed << "/" << tests_run

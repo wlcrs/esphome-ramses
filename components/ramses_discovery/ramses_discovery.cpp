@@ -824,6 +824,53 @@ DiscoveredDevice &RamsesDiscoveryComponent::get_or_create_device(
   return this->devices_[key];
 }
 
+static bool is_fan_source_signature(const ramses_esp::RamsesMessage &msg,
+                                    uint16_t opcode) {
+  return (opcode == 0x31D9 && msg.type == ramses_esp::RAMSES_MSG_I) ||
+         (opcode == 0x31DA && (msg.type == ramses_esp::RAMSES_MSG_I ||
+                               msg.type == ramses_esp::RAMSES_MSG_RP)) ||
+         (opcode == 0x2411 && msg.type == ramses_esp::RAMSES_MSG_RP) ||
+         (opcode == 0x10D0 && msg.type == ramses_esp::RAMSES_MSG_RP) ||
+         (opcode == 0x22F1 && (msg.type == ramses_esp::RAMSES_MSG_I ||
+                               msg.type == ramses_esp::RAMSES_MSG_RP));
+}
+
+static bool is_directed_fan_request(const ramses_esp::RamsesMessage &msg,
+                                    uint16_t opcode) {
+  if (opcode == 0x22F1 || opcode == 0x22F3)
+    return true;
+  if (msg.type == ramses_esp::RAMSES_MSG_RQ &&
+      (opcode == 0x31DA || opcode == 0x2411 || opcode == 0x31D9 ||
+       opcode == 0x10D0)) {
+    return true;
+  }
+  return false;
+}
+
+static bool process_air_quality_telemetry(DiscoveredDevice &dev,
+                                          const ramses_esp::RamsesMessage &msg,
+                                          uint16_t opcode) {
+  if (opcode == 0x1298) {
+    auto dec = ramses_esp::Co2SensorPayload::decode(msg.payload, msg.n_payload);
+    if (dec.has_value()) {
+      dev.last_telemetry["co2"] = static_cast<float>(dec->co2_ppm);
+    }
+    return true;
+  }
+  if (opcode == 0x12A0) {
+    auto dec =
+        ramses_esp::AirQualityPayload::decode(msg.payload, msg.n_payload);
+    if (dec.has_value()) {
+      if (dec->temperature.has_value())
+        dev.last_telemetry["indoor_temperature"] = *dec->temperature;
+      if (dec->humidity.has_value())
+        dev.last_telemetry["indoor_humidity"] = *dec->humidity;
+    }
+    return true;
+  }
+  return false;
+}
+
 void RamsesDiscoveryComponent::on_message(
     const ramses_esp::RamsesMessage &msg) {
   // 1. Process Source Device (addr[0])
@@ -840,6 +887,24 @@ void RamsesDiscoveryComponent::on_message(
 #endif
       uint16_t opcode = ((uint16_t)msg.opcode[0] << 8) | msg.opcode[1];
       dev.seen_opcodes.insert(opcode);
+
+      // Disambiguate standalone 32: CO2 sensors from FANs with integrated CO2
+      if (src.dev_class == 32) {
+        if (is_fan_source_signature(msg, opcode)) {
+          dev.has_fan_evidence = true;
+          if (dev.device_type == "sensor") {
+            dev.device_type = "hvac";
+            dev.is_hvac = true;
+          }
+        } else if (opcode == 0x1298 && msg.type == ramses_esp::RAMSES_MSG_I) {
+          dev.co2_broadcast_count++;
+          if (dev.is_hvac && !dev.has_fan_evidence &&
+              dev.co2_broadcast_count >= 3) {
+            dev.device_type = "sensor";
+            dev.is_hvac = false;
+          }
+        }
+      }
 
       if (dev.device_type == "controller") {
         this->process_controller_packet(dev, msg, opcode);
@@ -871,6 +936,24 @@ void RamsesDiscoveryComponent::on_message(
 #endif
       uint16_t opcode = ((uint16_t)msg.opcode[0] << 8) | msg.opcode[1];
       dst_dev.seen_opcodes.insert(opcode);
+
+      bool non_gateway_src = false;
+      if (msg.fields & RAMSES_F_ADDR0) {
+        ramses_esp::RamsesAddress src =
+            ramses_esp::RamsesAddress::from_bytes(msg.addr[0]);
+        non_gateway_src =
+            (src.is_valid && src.dev_class != 63 && src.dev_class != 18);
+      }
+
+      // Gateway probes (18: src) are not evidence of FAN behaviour; only
+      // peer/remote fan-domain requests count as receive-direction evidence.
+      if (non_gateway_src && is_directed_fan_request(msg, opcode)) {
+        dst_dev.has_fan_evidence = true;
+        if (dst.dev_class == 32 && dst_dev.device_type == "sensor") {
+          dst_dev.device_type = "hvac";
+          dst_dev.is_hvac = true;
+        }
+      }
 
       // If fan command 22F1/22F3 was sent to target, target is the HVAC unit
       if (opcode == 0x22F1 || opcode == 0x22F3) {
@@ -1153,20 +1236,8 @@ void RamsesDiscoveryComponent::process_hvac_packet(
                dec->indoor_temp.value_or(0.0f),
                dec->bypass_position.value_or(0.0f));
     }
-  } else if (opcode == 0x1298) {
-    auto dec = ramses_esp::Co2SensorPayload::decode(msg.payload, msg.n_payload);
-    if (dec.has_value()) {
-      dev.last_telemetry["co2"] = static_cast<float>(dec->co2_ppm);
-    }
-  } else if (opcode == 0x12A0) {
-    auto dec =
-        ramses_esp::AirQualityPayload::decode(msg.payload, msg.n_payload);
-    if (dec.has_value()) {
-      if (dec->temperature.has_value())
-        dev.last_telemetry["indoor_temperature"] = *dec->temperature;
-      if (dec->humidity.has_value())
-        dev.last_telemetry["indoor_humidity"] = *dec->humidity;
-    }
+  } else if (process_air_quality_telemetry(dev, msg, opcode)) {
+    return;
   }
 }
 
@@ -1257,6 +1328,8 @@ void RamsesDiscoveryComponent::process_sensor_packet(
     if (dec.has_value()) {
       dev.last_telemetry["fault_code"] = static_cast<float>(dec->fault_code);
     }
+  } else if (process_air_quality_telemetry(dev, msg, opcode)) {
+    return;
   } else if (opcode == 0x4E01 || opcode == 0x4E02) {
     auto dec = ramses_esp::SpiderTemperaturesPayload::decode(msg.payload,
                                                              msg.n_payload);
@@ -1397,6 +1470,9 @@ static bool device_has_entities(const DiscoveredDevice &dev) {
   }
   if (dev.device_type == "opentherm") {
     return true;
+  }
+  if (dev.device_type == "sensor") {
+    return !dev.last_telemetry.empty();
   }
   return false;
 }
