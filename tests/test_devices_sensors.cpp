@@ -207,6 +207,25 @@ void test_relay_and_hvac_diagnostic_sensors() {
   TEST_ASSERT(bdr_mod_sensor.state_published &&
                   std::abs(bdr_mod_sensor.last_state - 21.0f) < 0.1f,
               "BDR 3EF0 actuator modulation 0x2A is 21.0%");
+
+  TestableSensor ufc_e1(RamsesSensorType::ZONE_TEMPERATURE);
+  ufc_e1.set_device_address("02:088017");
+  ufc_e1.set_zone_index(0xE1);
+
+  TestableSensor ufc_e5(RamsesSensorType::ZONE_TEMPERATURE);
+  ufc_e5.set_device_address("02:088017");
+  ufc_e5.set_zone_index(0xE5);
+
+  RamsesMessage ufc_30c9 =
+      parse_msg("060  I --- 02:088017 --:------ 02:088017 30C9 018 "
+                "E107A9E20794E307A9E407B1E57FFFE67FFF");
+  ufc_e1.on_message(ufc_30c9);
+  ufc_e5.on_message(ufc_30c9);
+  TEST_ASSERT(ufc_e1.state_published &&
+                  std::abs(ufc_e1.last_state - 19.61f) < 0.01f,
+              "UFC 30C9 circuit E1 temp is 19.61 C");
+  TEST_ASSERT(!ufc_e5.state_published,
+              "UFC 30C9 circuit E5 (0x7FFF) is ignored");
 }
 
 void test_binary_sensors() {

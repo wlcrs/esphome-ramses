@@ -869,6 +869,7 @@
 
     function getDefaultDeviceName(dev) {
       if (dev.device_type === "controller") return `Evohome Controller ${dev.address}`;
+      if (dev.device_type === "ufc") return `UFH Controller ${dev.address}`;
       if (dev.device_type === "trv") return `Radiator TRV ${dev.address}`;
       if (dev.device_type === "opentherm") return `OpenTherm Bridge ${dev.address}`;
       if (dev.device_type === "remote") return `HVAC Remote ${dev.address}`;
@@ -885,6 +886,9 @@
       if (dev.device_type === "controller") {
         icon = "🌡️";
         label = "Evohome Controller";
+      } else if (dev.device_type === "ufc") {
+        icon = "🔥";
+        label = "UFH Controller";
       } else if (dev.is_hvac || dev.device_type === "hvac") {
         icon = "🌀";
         label = dev.oem_name && dev.oem_name !== "generic" ? `Ventilation (${dev.oem_name})` : "Ventilation Unit";
@@ -1410,6 +1414,70 @@
         });
       }
 
+      // 7. Underfloor Heating Controller (UFC)
+      else if (dev.device_type === "ufc") {
+        if (dev.zones && dev.zones.length > 0) {
+          dev.zones.forEach(z => {
+            const zName = z.name || `Circuit ${z.index}`;
+            list.push({
+              domain: "sensor",
+              type: "zone_temperature",
+              icon: "🌡️",
+              name: `${friendly} ${zName} Temperature`,
+              description: "Underfloor circuit water/floor temperature (°C)",
+              yaml: {
+                type: "zone_temperature",
+                name: `"UFH ${zName} Temperature"`,
+                ramses_address: `"${addr}"`,
+                zone_index: z.index,
+                device_id: subSlug
+              }
+            });
+          });
+        }
+        const ufcSensors = [
+          { key: "ufh_min_temp", type: "ufh_min_temp", icon: "🌡️", name: "Min Temperature", desc: "Configured UFH minimum setpoint (°C)" },
+          { key: "ufh_max_temp", type: "ufh_max_temp", icon: "🌡️", name: "Max Temperature", desc: "Configured UFH maximum setpoint (°C)" },
+          { key: "heat_demand", type: "heat_demand", opcode: "3150", icon: "🔥", name: "Heat Demand", desc: "UFC circuit heat demand percentage (%)" },
+          { key: "actuator_modulation", type: "actuator_modulation", opcode: "3ef0", icon: "🔥", name: "Actuator Modulation", desc: "UFC actuator modulation percentage (%)" },
+          { key: "relay_demand", type: "relay_demand", opcode: "0008", icon: "🔥", name: "Relay Demand", desc: "UFC pump relay demand percentage (%)" }
+        ];
+        ufcSensors.forEach(s => {
+          if (tel[s.key] !== undefined || (s.opcode && seen.includes(s.opcode))) {
+            list.push({
+              domain: "sensor",
+              type: s.type,
+              configKey: s.key,
+              icon: s.icon,
+              name: `${friendly} ${s.name}`,
+              description: s.desc,
+              yaml: {
+                type: s.type,
+                name: `"${s.name}"`,
+                ramses_address: `"${addr}"`,
+                device_id: subSlug
+              }
+            });
+          }
+        });
+        if (tel.actuator_modulation !== undefined || seen.includes("3ef0")) {
+          list.push({
+            domain: "binary_sensor",
+            type: "actuator_relay",
+            configKey: "actuator_relay",
+            icon: "🔌",
+            name: `${friendly} Pump Relay`,
+            description: "UFC pump / actuator relay state (On/Off)",
+            yaml: {
+              type: "actuator_relay",
+              name: `"Pump / Actuator Relay"`,
+              ramses_address: `"${addr}"`,
+              device_id: subSlug
+            }
+          });
+        }
+      }
+
       return list;
     }
 
@@ -1550,7 +1618,7 @@
         const friendly = getDeviceFriendlyName(dev);
         const subSlug = getDeviceSlug(dev.address);
         let badgeClass = "badge-sensor";
-        if (dev.device_type === "controller") badgeClass = "badge-controller";
+        if (dev.device_type === "controller" || dev.device_type === "ufc") badgeClass = "badge-controller";
         else if (dev.is_hvac || dev.device_type === "hvac") badgeClass = "badge-hvac";
         else if (dev.device_type === "remote") badgeClass = "badge-remote";
         else if (dev.device_type === "trv") badgeClass = "badge-trv";
@@ -1913,6 +1981,18 @@
             setpoint: true
           }));
           item.dhw = !!dev.has_dhw;
+        } else if (dev.device_type === "ufc") {
+          item.zones = (dev.zones || []).map(z => ({
+            index: z.index,
+            name: z.name || `Circuit ${z.index}`,
+            temp: true
+          }));
+          const ents = getDeviceEntities(dev);
+          ents.forEach(e => {
+            if (e.configKey) {
+              item[e.configKey] = true;
+            }
+          });
         } else {
           if (dev.is_hvac || dev.device_type === "hvac") {
             item.scheme = dev.oem_name || "orcon";

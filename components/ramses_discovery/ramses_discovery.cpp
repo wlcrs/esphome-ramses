@@ -788,6 +788,9 @@ DiscoveredDevice &RamsesDiscoveryComponent::get_or_create_device(
   case 1:
     dev.device_type = "controller";
     break;
+  case 2:
+    dev.device_type = "ufc";
+    break;
   case 4:
     dev.device_type = "trv";
     break;
@@ -840,6 +843,8 @@ void RamsesDiscoveryComponent::on_message(
 
       if (dev.device_type == "controller") {
         this->process_controller_packet(dev, msg, opcode);
+      } else if (dev.device_type == "ufc") {
+        this->process_ufc_packet(dev, msg, opcode);
       } else if (dev.device_type == "hvac" || dev.is_hvac) {
         this->process_hvac_packet(dev, msg, opcode);
       } else if (dev.device_type == "trv") {
@@ -952,6 +957,62 @@ void RamsesDiscoveryComponent::process_controller_packet(
     }
   } else if (opcode == 0x1260 || opcode == 0x12F0 || opcode == 0x1F41) {
     dev.has_dhw = true;
+  }
+}
+
+void RamsesDiscoveryComponent::process_ufc_packet(
+    DiscoveredDevice &dev, const ramses_esp::RamsesMessage &msg,
+    uint16_t opcode) {
+  if (opcode == 0x30C9) {
+    auto dec =
+        ramses_esp::TemperaturePayload::decode(msg.payload, msg.n_payload);
+    if (dec.has_value()) {
+      for (const auto &item : dec->zones) {
+        if (!item.is_valid)
+          continue;
+        DiscoveredZone &zone = dev.zones[item.zone_index];
+        zone.index = item.zone_index;
+        if (zone.name.empty()) {
+          char buf[16];
+          snprintf(buf, sizeof(buf), "Circuit %02X", item.zone_index);
+          zone.name = buf;
+        }
+        zone.last_temp = item.temperature;
+        zone.has_temp = true;
+      }
+    }
+  } else if (opcode == 0x3150) {
+    float max_demand = -1.0f;
+    for (size_t i = 0; i + 2 <= msg.n_payload; i += 2) {
+      auto dec = ramses_esp::HeatDemandPayload::decode(msg.payload + i, 2);
+      if (dec.has_value() && dec->demand_percent > max_demand) {
+        max_demand = dec->demand_percent;
+      }
+    }
+    if (max_demand >= 0.0f) {
+      dev.last_telemetry["heat_demand"] = max_demand;
+    }
+  } else if (opcode == 0x22C9 || opcode == 0x2209) {
+    auto dec = ramses_esp::UfhSetpointBoundsPayload::decode(msg.payload,
+                                                            msg.n_payload);
+    if (dec.has_value()) {
+      if (dec->min_temp.has_value())
+        dev.last_telemetry["ufh_min_temp"] = *dec->min_temp;
+      if (dec->max_temp.has_value())
+        dev.last_telemetry["ufh_max_temp"] = *dec->max_temp;
+    }
+  } else if (opcode == 0x3EF0 || opcode == 0x3EF1) {
+    auto dec = ramses_esp::ActuatorStatePayload::decode(
+        msg.payload, msg.n_payload, opcode, dev.address.dev_class);
+    if (dec.has_value()) {
+      dev.last_telemetry["actuator_modulation"] = dec->modulation_percent;
+    }
+  } else if (opcode == 0x0008) {
+    auto dec =
+        ramses_esp::RelayDemandPayload::decode(msg.payload, msg.n_payload);
+    if (dec.has_value()) {
+      dev.last_telemetry["relay_demand"] = dec->demand_percent;
+    }
   }
 }
 
@@ -1292,6 +1353,9 @@ static std::string get_device_title(const DiscoveredDevice &dev) {
   if (dev.device_type == "controller") {
     return "Evohome Controller " + addr_str;
   }
+  if (dev.device_type == "ufc") {
+    return "UFH Controller " + addr_str;
+  }
   if (dev.is_hvac || dev.device_type == "hvac") {
     return "Ventilation Unit " + addr_str;
   }
@@ -1314,6 +1378,11 @@ static bool device_has_entities(const DiscoveredDevice &dev) {
   if (dev.device_type == "controller") {
     return !dev.zones.empty() || dev.has_dhw;
   }
+  if (dev.device_type == "ufc") {
+    return !dev.zones.empty() || !dev.last_telemetry.empty() ||
+           dev.seen_opcodes.count(0x3150) || dev.seen_opcodes.count(0x22C9) ||
+           dev.seen_opcodes.count(0x2209) || dev.seen_opcodes.count(0x3EF0);
+  }
   if (dev.is_hvac || dev.device_type == "hvac") {
     return true;
   }
@@ -1324,6 +1393,93 @@ static bool device_has_entities(const DiscoveredDevice &dev) {
     return true;
   }
   return false;
+}
+
+static void
+emit_device_sensor_yaml(std::stringstream &ss, bool &has_sensor,
+                        const std::string &type, const std::string &name,
+                        const std::string &addr_str, const std::string &dev_id,
+                        std::optional<uint8_t> zone_index = std::nullopt) {
+  if (!has_sensor) {
+    ss << "sensor:\n";
+    has_sensor = true;
+  }
+  ss << "  - platform: ramses_devices\n";
+  ss << "    ramses_esp_id: ramses_hub\n";
+  ss << "    type: " << type << "\n";
+  ss << "    name: \"" << name << "\"\n";
+  ss << "    ramses_address: \"" << addr_str << "\"\n";
+  if (zone_index.has_value()) {
+    ss << "    zone_index: " << (int)(*zone_index) << "\n";
+  }
+  ss << "    device_id: " << dev_id << "\n\n";
+}
+
+static void emit_device_bin_yaml(std::stringstream &ss, bool &has_bin,
+                                 const std::string &type,
+                                 const std::string &name,
+                                 const std::string &addr_str,
+                                 const std::string &dev_id) {
+  if (!has_bin) {
+    ss << "binary_sensor:\n";
+    has_bin = true;
+  }
+  ss << "  - platform: ramses_devices\n";
+  ss << "    ramses_esp_id: ramses_hub\n";
+  ss << "    type: " << type << "\n";
+  ss << "    name: \"" << name << "\"\n";
+  ss << "    ramses_address: \"" << addr_str << "\"\n";
+  ss << "    device_id: " << dev_id << "\n\n";
+}
+
+static void emit_ufc_sensors_yaml(std::stringstream &ss, bool &has_sensor,
+                                  const DiscoveredDevice &dev,
+                                  const std::string &addr_str,
+                                  const std::string &dev_id) {
+  for (const auto &zkv : dev.zones) {
+    const DiscoveredZone &z = zkv.second;
+    if (!z.has_temp)
+      continue;
+    std::string z_name =
+        z.name.empty() ? ("Circuit " + std::to_string(z.index)) : z.name;
+    emit_device_sensor_yaml(ss, has_sensor, "zone_temperature",
+                            "UFH " + z_name + " Temperature", addr_str, dev_id,
+                            z.index);
+  }
+  if (dev.last_telemetry.count("ufh_min_temp"))
+    emit_device_sensor_yaml(ss, has_sensor, "ufh_min_temp",
+                            "UFH " + addr_str + " Min Temperature", addr_str,
+                            dev_id);
+  if (dev.last_telemetry.count("ufh_max_temp"))
+    emit_device_sensor_yaml(ss, has_sensor, "ufh_max_temp",
+                            "UFH " + addr_str + " Max Temperature", addr_str,
+                            dev_id);
+  if (dev.last_telemetry.count("heat_demand") || dev.seen_opcodes.count(0x3150))
+    emit_device_sensor_yaml(ss, has_sensor, "heat_demand",
+                            "UFH " + addr_str + " Heat Demand", addr_str,
+                            dev_id);
+  if (dev.last_telemetry.count("actuator_modulation") ||
+      dev.seen_opcodes.count(0x3EF0))
+    emit_device_sensor_yaml(ss, has_sensor, "actuator_modulation",
+                            "UFH " + addr_str + " Actuator Modulation",
+                            addr_str, dev_id);
+  if (dev.last_telemetry.count("relay_demand") ||
+      dev.seen_opcodes.count(0x0008))
+    emit_device_sensor_yaml(ss, has_sensor, "relay_demand",
+                            "UFH " + addr_str + " Relay Demand", addr_str,
+                            dev_id);
+}
+
+static void emit_ufc_binary_sensors_yaml(std::stringstream &ss, bool &has_bin,
+                                         const DiscoveredDevice &dev,
+                                         const std::string &addr_str,
+                                         const std::string &dev_id) {
+  if (dev.last_telemetry.count("actuator_modulation") ||
+      dev.seen_opcodes.count(0x3EF0)) {
+    emit_device_bin_yaml(ss, has_bin, "actuator_relay",
+                         "UFH " + addr_str + " Pump / Actuator Relay", addr_str,
+                         dev_id);
+  }
 }
 
 std::string RamsesDiscoveryComponent::generate_device_yaml(
@@ -1554,6 +1710,11 @@ std::string RamsesDiscoveryComponent::generate_device_yaml(
       emit_sensor("indoor_humidity", "Sensor " + addr_str + " Indoor Humidity");
     if (dev.last_telemetry.count("co2"))
       emit_sensor("co2", "Sensor " + addr_str + " CO2 Level");
+  } else if (dev.device_type == "ufc") {
+    bool has_sensor = false;
+    emit_ufc_sensors_yaml(ss, has_sensor, dev, addr_str, dev_id);
+    bool has_bin = false;
+    emit_ufc_binary_sensors_yaml(ss, has_bin, dev, addr_str, dev_id);
   }
 
   return ss.str();
@@ -1599,6 +1760,8 @@ std::string RamsesDiscoveryComponent::generate_json(uint32_t now_ms) const {
     std::string type_label = dev.device_type;
     if (dev.device_type == "controller") {
       type_label = "Evohome Controller";
+    } else if (dev.device_type == "ufc") {
+      type_label = "UFH Controller (HCE80/HCC100)";
     } else if (dev.device_type == "trv") {
       type_label = "Radiator TRV (HR92)";
     } else if (dev.device_type == "opentherm") {
@@ -1936,6 +2099,8 @@ std::string RamsesDiscoveryComponent::generate_yaml() const {
                     "Sensor " + addr_str + " Indoor Humidity");
       if (dev.last_telemetry.count("co2"))
         emit_sensor("co2", "Sensor " + addr_str + " CO2 Level");
+    } else if (dev.device_type == "ufc") {
+      emit_ufc_sensors_yaml(ss, has_sensor, dev, addr_str, dev_id);
     }
   }
 
@@ -1975,6 +2140,8 @@ std::string RamsesDiscoveryComponent::generate_yaml() const {
         emit_bin("filter_alarm", "Ventilation Filter Dirty Warning");
       if (dev.last_telemetry.count("bypass_active"))
         emit_bin("bypass_active", "Ventilation Bypass Active");
+    } else if (dev.device_type == "ufc") {
+      emit_ufc_binary_sensors_yaml(ss, has_bin, dev, addr_str, dev_id);
     }
   }
 

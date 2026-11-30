@@ -105,6 +105,16 @@ void test_dynamic_entity_instantiation() {
         "type": "sensor",
         "name": "Outside Sensor",
         "outdoor_temperature": true
+      },
+      {
+        "address": "02:088017",
+        "type": "ufc",
+        "name": "UFH Controller",
+        "zones": [
+          { "index": 225, "name": "Circuit E1", "temp": true }
+        ],
+        "heat_demand": true,
+        "ufh_min_temp": true
       }
     ]
   })";
@@ -117,6 +127,8 @@ void test_dynamic_entity_instantiation() {
               "Controller 01:145678 is configured");
   TEST_ASSERT(nvs.is_device_configured("32:155617"),
               "MVHR 32:155617 is configured");
+  TEST_ASSERT(nvs.is_device_configured("02:088017"),
+              "UFC 02:088017 is configured");
   TEST_ASSERT(!nvs.is_device_configured("99:999999"),
               "Unknown 99:999999 is NOT configured");
   std::cout << "  Instantiated " << count

@@ -671,6 +671,82 @@ RamsesNvsStorage::instantiate_from_json(const std::string &json_str,
       }
 #endif
     }
+
+    // 7. Underfloor Heating Controller (UFC: HCE80 / HCC100)
+    else if (type == "ufc" || type == "ufh") {
+#ifdef USE_SENSOR
+      size_t zones_idx = dev_block.find("\"zones\"");
+      if (zones_idx != std::string::npos) {
+        size_t z_arr_start = dev_block.find('[', zones_idx);
+        size_t z_pos = (z_arr_start != std::string::npos) ? z_arr_start + 1
+                                                          : std::string::npos;
+        while (z_pos < dev_block.size()) {
+          size_t z_end = 0;
+          std::string z_block;
+          if (!parse_json_object(dev_block, z_pos, z_end, z_block)) {
+            break;
+          }
+          z_pos = z_end;
+
+          uint8_t z_idx = static_cast<uint8_t>(
+              json_get_int(z_block, "index", json_get_int(z_block, "idx", 0)));
+          std::string z_name = json_get_str(z_block, "name");
+          if (z_name.empty()) {
+            char buf[16];
+            snprintf(buf, sizeof(buf), "Circuit %02X", z_idx);
+            z_name = buf;
+          }
+
+          if (json_get_bool(z_block, "temp", true)) {
+            auto *s_temp = ramses_devices::make_ramses_sensor(
+                ramses_devices::RamsesSensorType::ZONE_TEMPERATURE);
+            if (s_temp != nullptr) {
+              s_temp->set_parent(hub);
+              s_temp->set_device_address(addr);
+              s_temp->set_zone_index(z_idx);
+              s_temp->set_accuracy_decimals(1);
+              s_temp->setup();
+              std::string st_name = dev_name + " " + z_name + " Temp";
+              App.register_sensor(s_temp, this->intern_string(st_name), 0,
+                                  RAMSES_FIELDS_TEMP);
+              count++;
+            }
+          }
+        }
+      }
+
+      static constexpr NvsSensorDesc UFC_SENSORS[] = {
+          {"ufh_min_temp", nullptr,
+           ramses_devices::RamsesSensorType::UFH_MIN_TEMP, "Min Temp",
+           RAMSES_FIELDS_TEMP, false},
+          {"ufh_max_temp", nullptr,
+           ramses_devices::RamsesSensorType::UFH_MAX_TEMP, "Max Temp",
+           RAMSES_FIELDS_TEMP, false},
+          {"heat_demand", nullptr,
+           ramses_devices::RamsesSensorType::HEAT_DEMAND, "Heat Demand",
+           RAMSES_FIELDS_PERCENT, false},
+          {"actuator_modulation", nullptr,
+           ramses_devices::RamsesSensorType::ACTUATOR_MODULATION, "Modulation",
+           RAMSES_FIELDS_PERCENT, false},
+          {"relay_demand", nullptr,
+           ramses_devices::RamsesSensorType::RELAY_DEMAND, "Relay Demand",
+           RAMSES_FIELDS_PERCENT, false},
+      };
+      for (const auto &desc : UFC_SENSORS) {
+        instantiate_sensor_desc(desc);
+      }
+#endif
+#ifdef USE_BINARY_SENSOR
+      static constexpr NvsBinarySensorDesc UFC_BINARY_SENSORS[] = {
+          {"actuator_relay", nullptr,
+           ramses_devices::RamsesBinarySensorType::ACTUATOR_RELAY, "Pump Relay",
+           RAMSES_FIELDS_BIN_RUNNING, false},
+      };
+      for (const auto &desc : UFC_BINARY_SENSORS) {
+        instantiate_binary_sensor_desc(desc);
+      }
+#endif
+    }
   }
 
   this->is_configured_ = (count > 0);

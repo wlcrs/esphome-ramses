@@ -54,8 +54,8 @@ struct DiscoveredPacket {
 
 struct DiscoveredDevice {
   ramses_esp::RamsesAddress address;
-  std::string device_type; // "controller", "trv", "opentherm", "hvac",
-                           // "sensor", "relay", "other"
+  std::string device_type; // "controller", "ufc", "trv", "opentherm",
+                           // "hvac", "sensor", "relay", "other"
   std::string oem_name{"generic"};
   ramses_esp::HvacScheme hvac_scheme{ramses_esp::HvacScheme::ORCON};
   bool oem_probed{false};
@@ -144,6 +144,9 @@ protected:
   void process_controller_packet(DiscoveredDevice &dev,
                                  const ramses_esp::RamsesMessage &msg,
                                  uint16_t opcode);
+  void process_ufc_packet(DiscoveredDevice &dev,
+                          const ramses_esp::RamsesMessage &msg,
+                          uint16_t opcode);
   void process_hvac_packet(DiscoveredDevice &dev,
                            const ramses_esp::RamsesMessage &msg,
                            uint16_t opcode);

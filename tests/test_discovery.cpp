@@ -437,6 +437,70 @@ void test_traffic_stream_and_foldout_decoding() {
               "JSON contains decoded field name");
 }
 
+void test_ufc_discovery_and_30c9() {
+  std::cout
+      << "\n--- Testing UFC (02:) Heat Classification & 30C9 Circuits ---\n";
+  RamsesDiscoveryComponent discovery;
+
+  // HCC100 frames from upstream ramses_rf de79447a (issue 1384)
+  discovery.on_message(
+      parse_msg("060  I --- 02:088037 --:------ 02:088037 30C9 018 "
+                "E107B1E206FBE37FFFE47FFFE57FFFE67FFF"));
+  discovery.on_message(
+      parse_msg("060  I --- 02:088017 --:------ 02:088017 30C9 018 "
+                "E107A9E20794E307A9E407B1E57FFFE67FFF"));
+  discovery.on_message(parse_msg(
+      "060  I --- 02:088017 --:------ 02:088017 3150 008 2106220A230824C6"));
+
+  const auto &devices = discovery.get_devices();
+  TEST_ASSERT(devices.count("02:088037") == 1, "Discovered UFC 02:088037");
+  TEST_ASSERT(devices.count("02:088017") == 1, "Discovered UFC 02:088017");
+
+  const auto &ufc_037 = devices.at("02:088037");
+  TEST_ASSERT(ufc_037.device_type == "ufc", "02:088037 classified as ufc");
+  TEST_ASSERT(!ufc_037.is_hvac, "02:088037 is NOT classified as hvac");
+  TEST_ASSERT(ufc_037.zones.size() == 2,
+              "02:088037 keeps 2 valid circuits (ignores 0x7FFF)");
+  TEST_ASSERT(ufc_037.zones.count(0xE1) == 1 &&
+                  std::abs(ufc_037.zones.at(0xE1).last_temp - 19.69f) < 0.01f,
+              "02:088037 Circuit E1 temp is 19.69 C");
+  TEST_ASSERT(ufc_037.zones.count(0xE2) == 1 &&
+                  std::abs(ufc_037.zones.at(0xE2).last_temp - 17.87f) < 0.01f,
+              "02:088037 Circuit E2 temp is 17.87 C");
+
+  const auto &ufc_017 = devices.at("02:088017");
+  TEST_ASSERT(ufc_017.device_type == "ufc", "02:088017 classified as ufc");
+  TEST_ASSERT(ufc_017.zones.size() == 4,
+              "02:088017 keeps 4 valid circuits (E1-E4)");
+  TEST_ASSERT(ufc_017.last_telemetry.count("heat_demand") == 1 &&
+                  std::abs(ufc_017.last_telemetry.at("heat_demand") - 99.0f) <
+                      0.1f,
+              "02:088017 3150 max heat_demand is 99.0%");
+
+  std::string dev_yaml = discovery.generate_device_yaml(ufc_017);
+  TEST_ASSERT(dev_yaml.find("type: zone_temperature") != std::string::npos,
+              "UFC device YAML emits zone_temperature");
+  TEST_ASSERT(dev_yaml.find("zone_index: 225") != std::string::npos,
+              "UFC device YAML emits zone_index: 225 (0xE1)");
+  TEST_ASSERT(dev_yaml.find("type: heat_demand") != std::string::npos,
+              "UFC device YAML emits heat_demand");
+  TEST_ASSERT(dev_yaml.find("fan:") == std::string::npos,
+              "UFC device YAML does NOT emit fan platform");
+
+  std::string full_yaml = discovery.generate_yaml();
+  TEST_ASSERT(full_yaml.find("zone_index: 225") != std::string::npos,
+              "Full YAML contains UFC circuit zone_index: 225");
+  TEST_ASSERT(full_yaml.find("fan:") == std::string::npos,
+              "Full YAML does NOT emit fan platform for UFCs");
+
+  std::string json = discovery.generate_json(1000);
+  TEST_ASSERT(json.find("\"device_type\": \"ufc\"") != std::string::npos,
+              "JSON reports device_type: ufc");
+  TEST_ASSERT(json.find("\"type_label\": \"UFH Controller (HCE80/HCC100)\"") !=
+                  std::string::npos,
+              "JSON reports UFH Controller type_label");
+}
+
 int main() {
   std::cout << "========================================\n";
   std::cout << "Running Ramses Discovery Platform Unit Tests\n";
@@ -449,6 +513,7 @@ int main() {
   test_hopper_d375_discovery();
   test_json_generation_and_device_yaml();
   test_traffic_stream_and_foldout_decoding();
+  test_ufc_discovery_and_30c9();
 
   std::cout << "\n========================================\n";
   std::cout << "Results: " << tests_passed << "/" << tests_run
