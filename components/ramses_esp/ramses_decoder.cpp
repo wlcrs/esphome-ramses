@@ -942,18 +942,19 @@ UfhSetpointBoundsPayload::decode(const uint8_t *payload, size_t len) {
 
 // ----------------------------------------------------------------------
 // Opcode 0x3EF0 / 0x3EF1 / 0x3B00: Actuator Modulation & Sync State
-// ramses_rf reference: ramses_rf/payloads/heating.py:ActuatorStatePayload
+// ramses_rf reference: ramses_rf/payloads/heating.py:ActuatorStatePayload &
+//                      ActuatorCyclePayload
 // ----------------------------------------------------------------------
 std::optional<ActuatorStatePayload>
 ActuatorStatePayload::decode(const uint8_t *payload, size_t len,
-                             uint16_t opcode) {
+                             uint16_t opcode, uint8_t src_dev_class) {
   if (payload == nullptr || len < 2)
     return std::nullopt;
 
   ActuatorStatePayload res;
-  res.domain_id = payload[0];
 
   if (opcode == 0x3B00) {
+    res.domain_id = payload[0];
     uint8_t sync_flag = payload[1];
     res.relay_active = (sync_flag > 0);
     res.modulation_level = static_cast<float>(sync_flag) / 200.0f;
@@ -963,11 +964,28 @@ ActuatorStatePayload::decode(const uint8_t *payload, size_t len,
     return res;
   }
 
-  // 3EF0 / 3EF1: [0]=domain, [1]=modulation (0..200), [2]=flags
-  uint8_t raw_mod = payload[1];
-  res.modulation_level = static_cast<float>(raw_mod) / 200.0f;
-  if (res.modulation_level > 1.0f)
-    res.modulation_level = 1.0f;
+  // OTBs (10:) carry RelModLevel in 1% steps (0x00-0x64), whereas BDRs (13:)
+  // and other actuators use the 0-200 demand scale (0x00-0xC8).
+  const float scale = (src_dev_class == 10) ? 100.0f : 200.0f;
+  uint8_t raw_mod = 0;
+
+  if (opcode == 0x3EF1) {
+    // 3EF1 ActuatorCyclePayload: 6B [c_down(2), a_down(2), flag, mod] or
+    // 7B [domain, c_down(2), a_down(2), mod, flag]; short frames are RQ
+    // queries.
+    if (len < 6)
+      return std::nullopt;
+    res.domain_id = (len >= 7) ? payload[0] : 0;
+    raw_mod = payload[5];
+    if (raw_mod == 0xFF)
+      return std::nullopt;
+  } else {
+    // 3EF0 ActuatorStatePayload: [0]=domain, [1]=modulation, [2]=flags
+    res.domain_id = payload[0];
+    raw_mod = payload[1];
+  }
+
+  res.modulation_level = std::min(1.0f, static_cast<float>(raw_mod) / scale);
   res.modulation_percent = res.modulation_level * 100.0f;
   res.relay_active = (raw_mod > 0);
 

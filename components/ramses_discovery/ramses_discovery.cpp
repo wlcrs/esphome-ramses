@@ -491,8 +491,12 @@ void RamsesDiscoveryComponent::decode_packet_details(
   case 0x3EF1:
   case 0x3B00: {
     pkt.opcode_name = "Actuator Modulation & Relay State";
-    auto payload =
-        ramses_esp::ActuatorStatePayload::decode(msg.payload, msg.len, opcode);
+    uint8_t src_dev_class =
+        (msg.fields & RAMSES_F_ADDR0)
+            ? ramses_esp::RamsesAddress::from_bytes(msg.addr[0]).dev_class
+            : 0;
+    auto payload = ramses_esp::ActuatorStatePayload::decode(
+        msg.payload, msg.len, opcode, src_dev_class);
     if (payload) {
       pkt.fields.push_back(
           {"Modulation Level",
@@ -1132,6 +1136,12 @@ void RamsesDiscoveryComponent::process_opentherm_packet(
       if (dec->fault_active)
         dev.last_telemetry["fault"] = 1.0f;
     }
+  } else if (opcode == 0x3EF0 || opcode == 0x3EF1) {
+    auto dec = ramses_esp::ActuatorStatePayload::decode(
+        msg.payload, msg.n_payload, opcode, dev.address.dev_class);
+    if (dec.has_value()) {
+      dev.last_telemetry["modulation"] = dec->modulation_percent;
+    }
   }
 }
 
@@ -1169,8 +1179,8 @@ void RamsesDiscoveryComponent::process_sensor_packet(
         dev.last_telemetry["ufh_max_temp"] = *dec->max_temp;
     }
   } else if (opcode == 0x3EF0 || opcode == 0x3EF1 || opcode == 0x3B00) {
-    auto dec = ramses_esp::ActuatorStatePayload::decode(msg.payload,
-                                                        msg.n_payload, opcode);
+    auto dec = ramses_esp::ActuatorStatePayload::decode(
+        msg.payload, msg.n_payload, opcode, dev.address.dev_class);
     if (dec.has_value()) {
       dev.last_telemetry["actuator_modulation"] = dec->modulation_percent;
     }

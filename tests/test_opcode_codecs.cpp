@@ -519,8 +519,9 @@ void test_ufh_bounds_22c9() {
 }
 
 void test_actuator_state_3ef0_3b00() {
-  std::cout << "\n--- Testing Opcode 0x3EF0 & 0x3B00 (Actuator State) ---\n";
-  // 3EF0 50% modulation: [0x00, 0x64, 0xFF] (100 / 200 = 50%)
+  std::cout
+      << "\n--- Testing Opcode 0x3EF0, 0x3EF1 & 0x3B00 (Actuator State) ---\n";
+  // 3EF0 BDR 50% modulation: [0x00, 0x64, 0xFF] (100 / 200 = 50%)
   const uint8_t payload_3ef0[] = {0x00, 0x64, 0xFF};
   auto dec_3ef0 =
       ActuatorStatePayload::decode(payload_3ef0, sizeof(payload_3ef0), 0x3EF0);
@@ -528,6 +529,74 @@ void test_actuator_state_3ef0_3b00() {
   TEST_ASSERT(std::abs(dec_3ef0->modulation_percent - 50.0f) < 0.1f,
               "3EF0 modulation is 50.0%");
   TEST_ASSERT(dec_3ef0->relay_active == true, "3EF0 relay is active");
+
+  auto dec_3ef0_bdr = ActuatorStatePayload::decode(
+      payload_3ef0, sizeof(payload_3ef0), 0x3EF0, 13);
+  TEST_ASSERT(dec_3ef0_bdr.has_value() &&
+                  std::abs(dec_3ef0_bdr->modulation_percent - 50.0f) < 0.1f,
+              "3EF0 BDR (13:) modulation 0x64 is 50.0%");
+
+  // 3EF0 OTB (10:) uses 1% steps (0x00..0x64)
+  const uint8_t payload_3ef0_otb[] = {0x00, 0x2A, 0x10}; // 42%
+  auto dec_3ef0_otb = ActuatorStatePayload::decode(
+      payload_3ef0_otb, sizeof(payload_3ef0_otb), 0x3EF0, 10);
+  TEST_ASSERT(dec_3ef0_otb.has_value() &&
+                  std::abs(dec_3ef0_otb->modulation_percent - 42.0f) < 0.1f,
+              "3EF0 OTB (10:) modulation 0x2A is 42.0%");
+
+  auto dec_3ef0_otb_100 = ActuatorStatePayload::decode(
+      payload_3ef0, sizeof(payload_3ef0), 0x3EF0, 10);
+  TEST_ASSERT(dec_3ef0_otb_100.has_value() &&
+                  std::abs(dec_3ef0_otb_100->modulation_percent - 100.0f) <
+                      0.1f,
+              "3EF0 OTB (10:) modulation 0x64 is 100.0%");
+
+  const uint8_t payload_3ef0_otb_clamp[] = {0x00, 0xC8,
+                                            0x10}; // out-of-spec 200
+  auto dec_3ef0_otb_clamp = ActuatorStatePayload::decode(
+      payload_3ef0_otb_clamp, sizeof(payload_3ef0_otb_clamp), 0x3EF0, 10);
+  TEST_ASSERT(
+      dec_3ef0_otb_clamp.has_value() &&
+          std::abs(dec_3ef0_otb_clamp->modulation_level - 1.0f) < 0.001f &&
+          std::abs(dec_3ef0_otb_clamp->modulation_percent - 100.0f) < 0.1f,
+      "3EF0 OTB (10:) out-of-spec 0xC8 clamped to 100.0%");
+
+  // 3EF1 7-byte BDR (13:): [domain, c_down(2), a_down(2), mod, flags]
+  const uint8_t payload_3ef1_bdr[] = {0x00, 0x00, 0xBF, 0x00, 0xBF, 0xC8, 0xFF};
+  auto dec_3ef1_bdr = ActuatorStatePayload::decode(
+      payload_3ef1_bdr, sizeof(payload_3ef1_bdr), 0x3EF1, 13);
+  TEST_ASSERT(dec_3ef1_bdr.has_value() &&
+                  std::abs(dec_3ef1_bdr->modulation_percent - 100.0f) < 0.1f,
+              "3EF1 7B BDR (13:) modulation 0xC8 is 100.0%");
+
+  // 3EF1 7-byte OTB (10:): [0x00, 0x7F, 0xFF, 0x00, 0x3C, 0x2A, 0x10] -> 42%
+  const uint8_t payload_3ef1_otb7[] = {0x00, 0x7F, 0xFF, 0x00,
+                                       0x3C, 0x2A, 0x10};
+  auto dec_3ef1_otb7 = ActuatorStatePayload::decode(
+      payload_3ef1_otb7, sizeof(payload_3ef1_otb7), 0x3EF1, 10);
+  TEST_ASSERT(dec_3ef1_otb7.has_value() &&
+                  std::abs(dec_3ef1_otb7->modulation_percent - 42.0f) < 0.1f,
+              "3EF1 7B OTB (10:) modulation 0x2A is 42.0%");
+
+  // 3EF1 6-byte OTB (10:): [c_down(2), a_down(2), flags, mod] -> 50%
+  const uint8_t payload_3ef1_otb6[] = {0x7F, 0xFF, 0x00, 0x3C, 0x10, 0x32};
+  auto dec_3ef1_otb6 = ActuatorStatePayload::decode(
+      payload_3ef1_otb6, sizeof(payload_3ef1_otb6), 0x3EF1, 10);
+  TEST_ASSERT(dec_3ef1_otb6.has_value() &&
+                  std::abs(dec_3ef1_otb6->modulation_percent - 50.0f) < 0.1f,
+              "3EF1 6B OTB (10:) modulation 0x32 is 50.0%");
+
+  // 3EF1 short query & 0xFF sentinel
+  const uint8_t payload_3ef1_rq[] = {0x00};
+  TEST_ASSERT(!ActuatorStatePayload::decode(payload_3ef1_rq,
+                                            sizeof(payload_3ef1_rq), 0x3EF1, 10)
+                   .has_value(),
+              "3EF1 short query returns nullopt");
+  const uint8_t payload_3ef1_na[] = {0x00, 0x00, 0xBF, 0x00, 0xBF, 0xFF, 0xFF};
+  TEST_ASSERT(!ActuatorStatePayload::decode(payload_3ef1_na,
+                                            sizeof(payload_3ef1_na), 0x3EF1, 13)
+                   .has_value(),
+              "3EF1 0xFF sentinel returns nullopt");
 
   // 3B00 sync: [0xFC, 0xC8] (200 / 200 = 100%)
   const uint8_t payload_3b00[] = {0xFC, 0xC8};

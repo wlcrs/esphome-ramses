@@ -73,11 +73,20 @@ decode_ventilation_bypass_position(const ramses_esp::RamsesMessage &msg,
     s.publish_state(dec->bypass_position);
 }
 
+static std::optional<ramses_esp::ActuatorStatePayload>
+decode_actuator_state_msg(const ramses_esp::RamsesMessage &msg) {
+  uint16_t opcode = ((uint16_t)msg.opcode[0] << 8) | msg.opcode[1];
+  uint8_t src_dev_class =
+      (msg.fields & RAMSES_F_ADDR0)
+          ? ramses_esp::RamsesAddress::from_bytes(msg.addr[0]).dev_class
+          : 0;
+  return ramses_esp::ActuatorStatePayload::decode(msg.payload, msg.n_payload,
+                                                  opcode, src_dev_class);
+}
+
 static void decode_actuator_modulation(const ramses_esp::RamsesMessage &msg,
                                        RamsesSensor &s) {
-  uint16_t opcode = ((uint16_t)msg.opcode[0] << 8) | msg.opcode[1];
-  auto dec = ramses_esp::ActuatorStatePayload::decode(msg.payload,
-                                                      msg.n_payload, opcode);
+  auto dec = decode_actuator_state_msg(msg);
   if (dec.has_value())
     s.publish_state(dec->modulation_percent);
 }
@@ -472,9 +481,7 @@ decode_ventilation_bypass_active(const ramses_esp::RamsesMessage &msg,
 
 static void decode_actuator_relay(const ramses_esp::RamsesMessage &msg,
                                   RamsesBinarySensor &bs) {
-  uint16_t opcode = ((uint16_t)msg.opcode[0] << 8) | msg.opcode[1];
-  auto dec = ramses_esp::ActuatorStatePayload::decode(msg.payload,
-                                                      msg.n_payload, opcode);
+  auto dec = decode_actuator_state_msg(msg);
   if (dec.has_value())
     bs.publish_state(dec->relay_active);
 }

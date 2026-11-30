@@ -184,6 +184,29 @@ void test_relay_and_hvac_diagnostic_sensors() {
   TEST_ASSERT(bypass_position.state_published &&
                   bypass_position.last_state == 50.0f,
               "Bypass position is 50%");
+
+  TestableSensor otb_mod_sensor(RamsesSensorType::ACTUATOR_MODULATION);
+  otb_mod_sensor.set_device_address("10:048122");
+  otb_mod_sensor.on_message(
+      parse_msg("045  I --- 10:048122 --:------ 10:048122 3EF0 003 002A10"));
+  TEST_ASSERT(otb_mod_sensor.state_published &&
+                  std::abs(otb_mod_sensor.last_state - 42.0f) < 0.1f,
+              "OTB 3EF0 actuator modulation 0x2A is 42.0%");
+
+  otb_mod_sensor.state_published = false;
+  otb_mod_sensor.on_message(parse_msg(
+      "045 RP --- 10:048122 18:140805 --:------ 3EF1 007 007FFF003C2A10"));
+  TEST_ASSERT(otb_mod_sensor.state_published &&
+                  std::abs(otb_mod_sensor.last_state - 42.0f) < 0.1f,
+              "OTB 3EF1 actuator modulation 0x2A is 42.0%");
+
+  TestableSensor bdr_mod_sensor(RamsesSensorType::ACTUATOR_MODULATION);
+  bdr_mod_sensor.set_device_address("13:109598");
+  bdr_mod_sensor.on_message(
+      parse_msg("045  I --- 13:109598 --:------ 13:109598 3EF0 003 002A10"));
+  TEST_ASSERT(bdr_mod_sensor.state_published &&
+                  std::abs(bdr_mod_sensor.last_state - 21.0f) < 0.1f,
+              "BDR 3EF0 actuator modulation 0x2A is 21.0%");
 }
 
 void test_binary_sensors() {

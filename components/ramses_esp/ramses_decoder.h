@@ -331,7 +331,8 @@ struct UfhSetpointBoundsPayload {
 
 // ----------------------------------------------------------------------
 // Opcode 0x3EF0 / 0x3EF1 / 0x3B00: Actuator Modulation & Sync State
-// Equivalent to: ramses_rf/payloads/heating.py:ActuatorStatePayload
+// Equivalent to: ramses_rf/payloads/heating.py:ActuatorStatePayload (3EF0) &
+//                ActuatorCyclePayload (3EF1)
 // ----------------------------------------------------------------------
 struct ActuatorStatePayload {
   uint8_t domain_id{0};
@@ -339,8 +340,10 @@ struct ActuatorStatePayload {
   float modulation_percent{0.0f}; // 0.0 - 100.0%
   bool relay_active{false};
 
-  static std::optional<ActuatorStatePayload>
-  decode(const uint8_t *payload, size_t len, uint16_t opcode = 0x3EF0);
+  static std::optional<ActuatorStatePayload> decode(const uint8_t *payload,
+                                                    size_t len,
+                                                    uint16_t opcode = 0x3EF0,
+                                                    uint8_t src_dev_class = 0);
 };
 
 // ----------------------------------------------------------------------
