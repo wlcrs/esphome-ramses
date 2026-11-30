@@ -72,6 +72,7 @@ protected:
   }
 
   void handle_message(const ramses_esp::RamsesMessage &msg) override;
+  void apply_preset_state_(ramses_esp::FanPresetMode mode, int speed_percent);
 
   ramses_esp::RamsesAddress remote_address_;
 

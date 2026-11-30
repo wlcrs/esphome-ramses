@@ -55,6 +55,58 @@ void test_fan_rx_status() {
   TEST_ASSERT(fan.speed == 100, "Fan speed is 100%");
 }
 
+void test_fan_rx_31d9_status() {
+  std::cout << "\n--- Testing RamsesFan RX (31D9 Status Fallback) ---\n";
+  RamsesFan fan;
+  fan.set_device_address("32:155617");
+  fan.set_fake_remote_address("37:140340");
+  fan.set_scheme(HvacScheme::ORCON);
+
+  // 3-byte Orcon 31D9 Medium (mode 2)
+  fan.on_message(
+      parse_msg("045  I --- 32:155617 --:------ 32:155617 31D9 003 000002"));
+  TEST_ASSERT(fan.state == true, "31D9 medium sets fan state ON");
+  TEST_ASSERT(fan.preset_mode == "medium", "31D9 medium sets preset medium");
+  TEST_ASSERT(fan.speed == 66, "31D9 medium sets speed 66%");
+
+  // 4-byte Orcon 31D9 Away (mode 0)
+  fan.on_message(
+      parse_msg("045  I --- 32:155617 --:------ 32:155617 31D9 004 00000000"));
+  TEST_ASSERT(fan.state == false, "31D9 away sets fan state OFF");
+  TEST_ASSERT(fan.preset_mode == "away", "31D9 away sets preset away");
+  TEST_ASSERT(fan.speed == 15, "31D9 away sets speed 15%");
+
+  // 4-byte Orcon 31D9 Off (mode 7)
+  fan.on_message(
+      parse_msg("045  I --- 32:155617 --:------ 32:155617 31D9 004 00000700"));
+  TEST_ASSERT(fan.state == false, "31D9 off sets fan state OFF");
+  TEST_ASSERT(fan.preset_mode == "off", "31D9 off sets preset off");
+  TEST_ASSERT(fan.speed == 0, "31D9 off sets speed 0%");
+
+  // 3-byte Orcon 31D9 Auto (mode 4)
+  fan.on_message(
+      parse_msg("045  I --- 32:155617 --:------ 32:155617 31D9 003 000004"));
+  TEST_ASSERT(fan.state == true, "31D9 auto sets fan state ON");
+  TEST_ASSERT(fan.preset_mode == "auto", "31D9 auto sets preset auto");
+  TEST_ASSERT(fan.speed == 50, "31D9 auto sets speed 50%");
+
+  // 2-byte bypass-only 31D9 frame must be ignored (preserve previous state)
+  fan.on_message(
+      parse_msg("045  I --- 32:155617 --:------ 32:155617 31D9 002 3200"));
+  TEST_ASSERT(fan.state == true, "2-byte 31D9 preserves fan state ON");
+  TEST_ASSERT(fan.preset_mode == "auto", "2-byte 31D9 preserves preset auto");
+  TEST_ASSERT(fan.speed == 50, "2-byte 31D9 preserves speed 50%");
+
+  // 31D9 from remote address must be ignored (whether broadcast or targeting
+  // fan)
+  fan.on_message(
+      parse_msg("045  I --- 37:140340 --:------ 37:140340 31D9 003 000007"));
+  fan.on_message(
+      parse_msg("045  I --- 37:140340 --:------ 32:155617 31D9 003 000007"));
+  TEST_ASSERT(fan.state == true, "Remote 31D9 does not override fan state");
+  TEST_ASSERT(fan.preset_mode == "auto", "Remote 31D9 preserves preset auto");
+}
+
 void test_fan_control_tx() {
   std::cout << "\n--- Testing RamsesFan Control (TX Commands) ---\n";
   RamsesFan fan;
@@ -303,6 +355,7 @@ int main() {
   std::cout << "========================================\n";
 
   test_fan_rx_status();
+  test_fan_rx_31d9_status();
   test_fan_control_tx();
   test_binding_codec();
   test_pairing_handshake_simulation();
