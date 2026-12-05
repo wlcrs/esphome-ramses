@@ -124,3 +124,23 @@ To add coverage for a new opcode or vendor quirk:
 1. Open `tests/fixtures/parity_cases.json`.
 2. Add an entry with the test case name, description, raw HGI80 line, and expected decoded fields.
 3. Run `python3 tests/test_parity_harness.py` to verify that both `ramses_rf` and the C++ decoders pass.
+
+## Climate current temperature capability
+
+`DevicesClimateTest` verifies the declared current-temperature feature as well as
+real four-zone 30C9 data, individual RP routing, publication counts, initial NAN,
+7FFF/7EFF sentinel handling, zero/negative measurements, HR92 address filtering,
+2309 setpoints and 2E04 mode. The capability assertion was run against the original
+implementation and failed before the one-line traits fix. The climate stub models
+feature flags and counts publish_state calls; this is not a test of ESPHome API
+serialization, transport, or Home Assistant rendering.
+
+The production API is verified against ESPHome 2026.11.1:
+- [ClimateTraits::add_feature_flags](https://raw.githubusercontent.com/esphome/esphome/2026.11.1/esphome/components/climate/climate_traits.h)
+- [API current-temperature feature gate](https://raw.githubusercontent.com/esphome/esphome/2026.11.1/esphome/components/api/api_connection.cpp)
+
+The project documentation does not promise a pre-feature-flags ESPHome version;
+CI installs current ESPHome without a legacy version matrix. This fix uses the
+modern feature-flags API directly. Releases predating that API require the older
+set_supports_current_temperature setter and are not covered by this compatibility
+claim. ESP-IDF 5.5.6 does not affect the traits API; no radio code is changed.
