@@ -28,8 +28,16 @@ enum ClimatePreset : uint8_t {
   CLIMATE_PRESET_COMFORT = 4,
 };
 
+// Minimal native representation of ESPHome's declared climate capabilities.
+constexpr uint32_t CLIMATE_SUPPORTS_CURRENT_TEMPERATURE = 1U << 0;
+
 class ClimateTraits {
 public:
+  void add_feature_flags(uint32_t flags) { feature_flags_ |= flags; }
+  bool has_feature_flags(uint32_t flags) const {
+    return (feature_flags_ & flags) != 0;
+  }
+  uint32_t get_feature_flags() const { return feature_flags_; }
   void set_supported_modes(std::set<ClimateMode> modes) {
     supported_modes_ = modes;
   }
@@ -43,6 +51,7 @@ public:
   }
 
 private:
+  uint32_t feature_flags_{0};
   std::set<ClimateMode> supported_modes_;
   std::set<ClimatePreset> supported_presets_;
   float visual_min_temperature_{5.0f};
@@ -103,13 +112,19 @@ public:
   }
 
   virtual void control(const ClimateCall &call) = 0;
-  virtual void publish_state() { this->has_state_ = true; }
+  virtual void publish_state() {
+    this->has_state_ = true;
+    ++this->publish_count_;
+  }
+  // Native instrumentation only; does not emulate ESPHome API serialization.
+  unsigned get_publish_count() const { return this->publish_count_; }
 
   ClimateCall make_call() { return ClimateCall(this); }
   bool has_state() const { return this->has_state_; }
 
 protected:
   bool has_state_{false};
+  unsigned publish_count_{0};
 };
 
 inline void ClimateCall::perform() { this->parent_->control(*this); }

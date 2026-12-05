@@ -1,5 +1,6 @@
 #include "components/ramses_devices/ramses_climate.h"
 #include "components/ramses_esp/ramses_decoder.h"
+#include <array>
 #include <cassert>
 #include <cmath>
 #include <iostream>
@@ -178,11 +179,113 @@ void test_climate_rx_ignores_other_zones_and_unavailable_values() {
               "Unavailable temperature preserves the previous state");
 }
 
+void test_climate_traits_and_live_temperatures() {
+  std::cout << "\n--- Testing RamsesClimate Current Temperature Capability and "
+               "Live Frames ---\n";
+  std::array<RamsesClimate, 4> zones;
+  for (unsigned i = 0; i < zones.size(); ++i) {
+    zones[i].set_controller_address("01:067539");
+    zones[i].set_zone_index(i);
+    TEST_ASSERT(zones[i].traits().has_feature_flags(
+                    CLIMATE_SUPPORTS_CURRENT_TEMPERATURE),
+                "Traits declare current temperature support");
+    TEST_ASSERT(std::isnan(zones[i].current_temperature),
+                "Initial current temperature is unknown (NAN)");
+    TEST_ASSERT(zones[i].get_publish_count() == 0,
+                "No temperature has been published initially");
+  }
+  const auto invalid =
+      parse_msg("I --- 01:067539 --:------ 01:067539 30C9 003 007FFF");
+  const auto disabled =
+      parse_msg("I --- 01:067539 --:------ 01:067539 30C9 003 007EFF");
+  zones[0].on_message(invalid);
+  zones[0].on_message(disabled);
+  TEST_ASSERT(std::isnan(zones[0].current_temperature) &&
+                  zones[0].get_publish_count() == 0,
+              "Unavailable values before the first measurement preserve NAN "
+              "without publishing");
+
+  const auto aggregate = parse_msg(
+      "I --- 01:067539 --:------ 01:067539 30C9 012 0008EF0108DB0208E1030936");
+  const std::array<float, 4> expected{22.87f, 22.67f, 22.73f, 23.58f};
+  for (unsigned i = 0; i < zones.size(); ++i) {
+    zones[i].on_message(aggregate);
+    TEST_ASSERT(
+        std::abs(zones[i].current_temperature - expected[i]) < 0.001f,
+        "Aggregate 30C9 updates the matching zone to its exact temperature");
+    TEST_ASSERT(zones[i].get_publish_count() == 1 && zones[i].has_state(),
+                "Each matching aggregate measurement publishes once");
+  }
+  const auto rp =
+      parse_msg("RP --- 01:067539 18:000730 --:------ 30C9 003 0008DB");
+  for (auto &zone : zones)
+    zone.on_message(rp);
+  TEST_ASSERT(std::abs(zones[0].current_temperature - 22.67f) < 0.001f &&
+                  zones[0].get_publish_count() == 2,
+              "Individual RP updates and publishes zone 0");
+  for (unsigned i = 1; i < zones.size(); ++i) {
+    TEST_ASSERT(
+        std::abs(zones[i].current_temperature - expected[i]) < 0.001f &&
+            zones[i].get_publish_count() == 1,
+        "Individual RP leaves other zones and publication counts unchanged");
+  }
+  const auto hr92 =
+      parse_msg("I --- 04:092791 --:------ 04:092791 30C9 003 0008DB");
+  for (auto &zone : zones)
+    zone.on_message(hr92);
+  for (unsigned i = 0; i < zones.size(); ++i) {
+    TEST_ASSERT(
+        zones[i].get_publish_count() == (i == 0 ? 2 : 1),
+        "Unmapped HR92 is ignored by controller-addressed climate entities");
+    TEST_ASSERT(std::abs(zones[i].current_temperature -
+                         (i == 0 ? 22.67f : expected[i])) < 0.001f,
+                "Unmapped HR92 does not alter any zone temperature");
+  }
+  zones[0].on_message(invalid);
+  zones[0].on_message(disabled);
+  TEST_ASSERT(
+      std::abs(zones[0].current_temperature - 22.67f) < 0.001f &&
+          zones[0].get_publish_count() == 2,
+      "7FFF and 7EFF preserve the last valid measurement without publishing");
+  zones[0].on_message(
+      parse_msg("I --- 01:067539 --:------ 01:067539 30C9 003 000000"));
+  TEST_ASSERT(zones[0].current_temperature == 0.0f &&
+                  zones[0].get_publish_count() == 3,
+              "A real zero Celsius measurement is valid and published");
+  zones[0].on_message(
+      parse_msg("I --- 01:067539 --:------ 01:067539 30C9 003 00FF9C"));
+  TEST_ASSERT(zones[0].current_temperature == -1.0f &&
+                  zones[0].get_publish_count() == 4,
+              "Signed big-endian negative temperature is valid and published");
+
+  const auto setpoints = parse_msg(
+      "I --- 01:067539 --:------ 01:067539 2309 012 0008FC0108FC0208CA03092E");
+  const std::array<float, 4> targets{23.0f, 23.0f, 22.5f, 23.5f};
+  for (unsigned i = 0; i < zones.size(); ++i) {
+    zones[i].on_message(setpoints);
+    TEST_ASSERT(std::abs(zones[i].target_temperature - targets[i]) < 0.001f,
+                "2309 setpoints continue to update the correct zone");
+    TEST_ASSERT(std::abs(zones[i].current_temperature -
+                         (i == 0 ? -1.0f : expected[i])) < 0.001f,
+                "Setpoint updates preserve measured temperatures");
+  }
+  const auto mode = parse_msg(
+      "I --- 01:067539 --:------ 01:067539 2E04 008 0000000000000000");
+  for (auto &zone : zones) {
+    const auto before = zone.get_publish_count();
+    zone.on_message(mode);
+    TEST_ASSERT(zone.mode == CLIMATE_MODE_HEAT &&
+                    zone.get_publish_count() == before + 1,
+                "2E04 still updates HEAT mode and publishes");
+  }
+}
+
 int main() {
   std::cout << "========================================\n";
   std::cout << "Running Ramses Climate Platform Unit Tests\n";
   std::cout << "========================================\n";
 
+  test_climate_traits_and_live_temperatures();
   test_climate_rx_temperature_and_setpoint();
   test_climate_rx_system_mode_and_demand();
   test_climate_control_tx();

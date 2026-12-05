@@ -28,6 +28,7 @@ void RamsesClimate::setup() {
 
 climate::ClimateTraits RamsesClimate::traits() {
   auto traits = climate::ClimateTraits();
+  traits.add_feature_flags(climate::CLIMATE_SUPPORTS_CURRENT_TEMPERATURE);
   traits.set_supported_modes({climate::CLIMATE_MODE_HEAT,
                               climate::CLIMATE_MODE_OFF,
                               climate::CLIMATE_MODE_AUTO});
