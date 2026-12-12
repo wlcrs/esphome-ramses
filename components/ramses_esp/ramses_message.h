@@ -164,14 +164,14 @@ public:
   RamsesMessageBuilder &opcode(uint16_t op) {
     msg_.opcode[0] = static_cast<uint8_t>((op >> 8) & 0xFF);
     msg_.opcode[1] = static_cast<uint8_t>(op & 0xFF);
-    msg_.fields |= RAMSES_F_OPCODE;
+    msg_.rx_fields |= RAMSES_F_OPCODE;
     return *this;
   }
 
   RamsesMessageBuilder &opcode(uint8_t op0, uint8_t op1) {
     msg_.opcode[0] = op0;
     msg_.opcode[1] = op1;
-    msg_.fields |= RAMSES_F_OPCODE;
+    msg_.rx_fields |= RAMSES_F_OPCODE;
     return *this;
   }
 
@@ -194,7 +194,7 @@ public:
     }
     msg_.len = static_cast<uint8_t>(copy_len);
     msg_.n_payload = static_cast<uint8_t>(copy_len);
-    msg_.fields |= RAMSES_F_LEN;
+    msg_.rx_fields |= RAMSES_F_LEN;
     return *this;
   }
 
@@ -214,7 +214,7 @@ public:
     if (msg_.len < RAMSES_MAX_PAYLOAD) {
       msg_.payload[msg_.len++] = byte;
       msg_.n_payload = msg_.len;
-      msg_.fields |= RAMSES_F_LEN;
+      msg_.rx_fields |= RAMSES_F_LEN;
     }
     return *this;
   }
@@ -224,7 +224,7 @@ public:
     size_t packed_len = StructFmt::pack(msg_.payload, args...);
     msg_.len = static_cast<uint8_t>(packed_len);
     msg_.n_payload = static_cast<uint8_t>(packed_len);
-    msg_.fields |= RAMSES_F_LEN;
+    msg_.rx_fields |= RAMSES_F_LEN;
     return *this;
   }
 
@@ -236,7 +236,7 @@ public:
       addr.to_bytes(msg_.payload + msg_.len + 3);
       msg_.len += 6;
       msg_.n_payload = msg_.len;
-      msg_.fields |= RAMSES_F_LEN;
+      msg_.rx_fields |= RAMSES_F_LEN;
     }
     return *this;
   }
