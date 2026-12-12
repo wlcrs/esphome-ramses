@@ -96,6 +96,40 @@ void test_hgi80_parsing_and_formatting() {
   TEST_ASSERT(rq_msg.len == 2, "Payload length is 2");
 }
 
+// The on-air header carries the verb in bits 4-5, built from the low two bits
+// of `fields`. The builder used to OR RAMSES_F_OPCODE (0x01) and RAMSES_F_LEN
+// (0x02) into those same bits, so every built message went out as RP even
+// though to_hgi80() printed the intended verb.
+void test_builder_on_air_verb() {
+  std::cout << "\nTesting Builder On-Air Verb...\n";
+  const RamsesAddress src = RamsesAddress::from_string("18:000730");
+  const RamsesAddress dst = RamsesAddress::from_string("13:193551");
+  const RamsesMsgType types[] = {RAMSES_MSG_RQ, RAMSES_MSG_I, RAMSES_MSG_W,
+                                 RAMSES_MSG_RP};
+  const char *names[] = {"RQ", "I", "W", "RP"};
+
+  for (int i = 0; i < 4; i++) {
+    RamsesMessage msg = RamsesMessage::builder(types[i])
+                            .addr0(src)
+                            .addr1(dst)
+                            .opcode(0x0008)
+                            .payload({0x00, 0xC8})
+                            .build();
+    std::string verb = names[i];
+
+    TEST_ASSERT(((ramses_encode_header(msg.fields) >> 4) & 0x03) == types[i],
+                "Built " + verb + " encodes " + verb + " in the header");
+    TEST_ASSERT(msg.is_valid(), "Built " + verb + " passes is_valid()");
+
+    // Decode the header byte back out of the Manchester-encoded radio frame
+    // (20 preamble + 5 sync bytes, then two symbols per byte).
+    std::vector<uint8_t> raw = msg.to_raw_frame();
+    uint8_t hdr = (manchester_decode(raw[25]) << 4) | manchester_decode(raw[26]);
+    TEST_ASSERT(((hdr >> 4) & 0x03) == types[i],
+                "Raw frame for built " + verb + " carries " + verb);
+  }
+}
+
 void test_raw_frame_construction() {
   std::cout << "\nTesting Raw Radio Frame Construction...\n";
   std::string sample =
@@ -125,6 +159,7 @@ int main() {
   test_manchester_codec();
   test_ramses_address();
   test_hgi80_parsing_and_formatting();
+  test_builder_on_air_verb();
   test_raw_frame_construction();
 
   std::cout << "\n========================================\n";
